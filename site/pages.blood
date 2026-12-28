@@ -118,7 +118,7 @@ priv fn steps() -> Vec<str> {
         "Read `status`, then do what `next` says.",
         "If `status` is `needs_edits`, fix each entry in `problems` using its `advice`, then run the command in `next` again. One fix can uncover another problem, so repeat until `status` is `passes`.",
         "If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the new commit and checksums. Leave changelogs and other history alone.",
-        "Read the whole `git diff` before you commit.",
+        "Read the whole `git diff` before you commit. Look first at `repairs` whose `kind` is `clone`: each copies data, which matters in code that runs often.",
     ]
 }
 
@@ -149,7 +149,7 @@ pub fn rich(text: str, mut v: web.View<web.NoMsg>) {
     }
 }
 
-const RESULT: str = "{\n  \"status\": \"needs_edits\",\n  \"from\": \"0.0.24\",\n  \"to\": \"0.0.25\",\n  \"next\": \"Fix each entry in `problems` using its `advice` ...\",\n  \"problems\": [{\n    \"code\": \"non_exhaustive_match\",\n    \"file\": \"src/errors.blood\",\n    \"line\": 64,\n    \"message\": \"no arm matches `NotPermitted`; add ...\",\n    \"advice\": \"The new version added cases to this enum. ...\"\n  }],\n  \"repairs\": [{\n    \"file\": \"src/screen.blood\",\n    \"line\": 186,\n    \"before\": \"...\",\n    \"after\": \"...\"\n  }],\n  \"rewritten\": 11,\n  \"pins\": [{\n    \"file\": \".github/workflows/ci.yml\",\n    \"line\": 17,\n    \"text\": \"BLOOD_VERSION: 0.0.24\"\n  }]\n}"
+const RESULT: str = "{\n  \"status\": \"needs_edits\",\n  \"from\": \"0.0.24\",\n  \"to\": \"0.0.25\",\n  \"next\": \"Fix each entry in `problems` using its `advice` ...\",\n  \"problems\": [{\n    \"code\": \"non_exhaustive_match\",\n    \"file\": \"src/errors.blood\",\n    \"line\": 64,\n    \"message\": \"no arm matches `NotPermitted`; add ...\",\n    \"advice\": \"The new version added cases to this enum. ...\"\n  }],\n  \"repairs\": [{\n    \"file\": \"src/screen.blood\",\n    \"line\": 186,\n    \"kind\": \"clone\",\n    \"before\": \"...\",\n    \"after\": \"...\"\n  }],\n  \"rewritten\": 11,\n  \"pins\": [{\n    \"file\": \".github/workflows/ci.yml\",\n    \"line\": 17,\n    \"text\": \"BLOOD_VERSION: 0.0.24\"\n  }]\n}"
 
 pub fn agents_page(files: Files) -> web.Document {
     let about = About {

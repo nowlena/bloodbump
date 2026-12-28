@@ -100,3 +100,28 @@ priv fn holds(text: str, at: u64, word: str) -> bool {
     for i in 0..word.len() { if text.byte(at + i) != word.byte(i) { return false } }
     true
 }
+
+/// Whether `code` holds `name` by itself: `my.kv.KvDb` and `kv.KvDbs` are not uses of `kv.KvDb`.
+///
+/// A name that starts with a dot is a call on a value, so `Vec.new(` is not a use of `.new(`.
+priv fn names_whole(code: str, name: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(code, name, from) catch { std.NotFound => return false }
+        let end = at + name.len()
+        let starts = if name.starts_with(".") { !is_type_before(code, at) } else { at == 0 || !(is_word(code.byte(at - 1)) || code.byte(at - 1) == '.') }
+        let ends = name.ends_with("(") || name.ends_with(".") || end >= code.len() || !is_word(code.byte(end))
+        if starts && ends { return true }
+        from = end
+    }
+}
+
+/// Whether the dot at `dot` follows a type, as in `Vec.new()` and `Vec<u8>.new()`.
+priv fn is_type_before(code: str, dot: u64) -> bool {
+    if dot > 0 && code.byte(dot - 1) == '>' { return true }
+    let start = dot
+    while start > 0 && is_word(code.byte(start - 1)) { start -= 1 }
+    // A constant is written `LIMIT`, and a type has small letters too.
+    let word = code[start..dot].clone()
+    start < dot && word.byte(0) >= 'A' && word.byte(0) <= 'Z' && std.text.ascii_upper_str(word) != word
+}

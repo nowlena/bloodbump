@@ -89,7 +89,7 @@ test "a person sees how it went, what was fixed and no JSON names" {
         status: "needs_edits", from: "0.0.23", to: "0.0.25",
         next: "Fix each entry in `problems` using its `advice`, then run the same command again. Move each place in `pins` that chooses the Blood version to 0.0.25, using `release` for commits and checksums.",
         problems: [Problem { code: "non_exhaustive_match", file: "a.blood", line: 3, message: "m", advice: "Add an arm.", detail: "the compiler's text" }],
-        repairs: [Repair { file: "b.blood", line: n, before: "s", after: "s.clone()" } for n in 1..12],
+        repairs: [Repair { file: "b.blood", line: n, kind: "clone", before: "s", after: "s.clone()" } for n in 1..12],
         pins: [Pin { file: "ci.yml", line: 1, text: "BLOOD_VERSION: 0.0.23" }, Pin { file: "a_tests.blood", line: 9, text: "blood 0.0.23" }, Pin { file: "README.md", line: 2, text: "Blood 0.0.23" }],
     }
     let text = u.text()
@@ -145,6 +145,14 @@ test "a program that lost its root gets the same advice however Blood words it" 
     }
     let elsewhere = Fault { owner: "a.helper", ..fault("service_wiring", "this call needs `a.Gpu`, which the enclosing definition does not hold") }
     assert !advice(elsewhere).contains("new package")
+}
+
+test "a person sees which lines copy" {
+    let u = Upgrade {
+        status: "passes", from: "0.0.25", to: "0.0.26", next: "",
+        repairs: [Repair { file: "a.blood", line: 1, kind: "clone", before: "s", after: "s.clone()" }],
+    }
+    assert u.text().contains("1 line now copies a value")
 }
 
 test "a package that Blood deleted is named, with what to do" {

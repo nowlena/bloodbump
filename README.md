@@ -31,7 +31,8 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
 6. If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the commit and
    checksums. Leave changelogs and other history alone, and recreate lock files with the tool that made them.
 7. Read the full `git diff` before committing. `repairs` lists only the edits this tool made in the latest
-   run, and `rewritten` counts the lines that `blood rewrite` changed before them.
+   run, and `rewritten` counts the lines that `blood rewrite` changed before them. Look first at repairs whose
+   `kind` is `clone`: each copies data, which matters in code that runs often.
 
 `problems[].line` is where the refused code starts, so the edit can belong further down. `detail` shows
 the code. `notes` is the path to Blood's own release notes for the new version. Read them when `advice`
@@ -68,6 +69,7 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
   "repairs": [{
     "file": "src/screen.blood",
     "line": 186,
+    "kind": "clone",
     "before": "let adjusted = Screen { scale: scale, ..s }",
     "after": "let adjusted = Screen { scale: scale, ..s.clone() }"
   }],
@@ -86,6 +88,14 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
 ```
 
 `tests` is `passed`, `failed`, `not_run`, or `none` when the project has no tests.
+
+| `kind` | What the repair did |
+|---|---|
+| `rename` | Used a name's new spelling |
+| `syntax` | Replaced syntax that was removed, or a call that is no longer needed |
+| `dependency` | Listed a package in `package.blood` |
+| `bound` | Required `std.Storable` in generic code |
+| `clone` | Copied a value that is only borrowed |
 
 `pins` lists tracked files anywhere in the repository that still name the old version, its commit or a
 checksum of its downloads: scripts and settings first, then Blood code, then prose. It is filled by the run

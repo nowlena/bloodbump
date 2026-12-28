@@ -141,7 +141,7 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, copies
                     e => { restore(dir, undo.files)?; fail e }
                 }
                 if now is .Some(after) {
-                    for (file, before) in undo.files { repairs.append_move(changed_lines(file, before, std.sys.Fs.read_text(std.path.join(dir, file))?)) }
+                    for (file, before) in undo.files { repairs.append_move(changed_lines(file, (before.clone(), std.sys.Fs.read_text(std.path.join(dir, file))?), "bound")) }
                     std.sys.Stdio.eprintln("required owned values for $name in ${target.file}:${s.line}")
                     left = after.clone()
                     solved = true

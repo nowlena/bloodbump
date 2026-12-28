@@ -63,12 +63,12 @@ pub fn Rename.apply(r: Rename, text: str) -> str {
     out
 }
 
-/// One repair for each line that differs. Both texts must have the same number of lines.
-pub fn changed_lines(file: str, before: str, after: str) -> Vec<Repair> {
-    let (old, new) = (before.split("\n"), after.split("\n"))
+/// One repair for each line that differs between the text before and after. Both must have the same number of lines.
+pub fn changed_lines(file: str, texts: (str, str), kind: str) -> Vec<Repair> {
+    let (old, new) = (texts.0.split("\n"), texts.1.split("\n"))
     let found: Vec<Repair> = []
     for i in 0..std.num.min(old.len(), new.len()) {
-        if old[i] != new[i] { found.push(Repair { file: file.clone(), line: i + 1, before: old[i].trim(), after: new[i].trim() }) }
+        if old[i] != new[i] { found.push(Repair { file: file.clone(), line: i + 1, kind: kind.clone(), before: old[i].trim(), after: new[i].trim() }) }
     }
     found
 }

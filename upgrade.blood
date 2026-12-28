@@ -16,7 +16,14 @@ pub struct Problem {
 
 /// One edit the tool made and the compiler then accepted.
 @derive(std.Json, Eq, Show)
-pub struct Repair { pub file: str, pub line: u64, pub before: str, pub after: str }
+pub struct Repair {
+    pub file: str
+    pub line: u64
+    /// Why it was made: `rename`, `syntax`, `dependency`, `bound` or `clone`.
+    pub kind: str
+    pub before: str
+    pub after: str
+}
 
 /// What an upgrade did and what is left. `next` always says what to do now.
 @derive(std.Json, Eq, Show)
@@ -465,7 +472,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
                 }
                 if improves(left, now, target, spot.line) {
                     std.sys.Stdio.eprintln("repaired ${target.file}:${spot.line}")
-                    repairs.push(Repair { file: target.file.clone(), line: spot.line, before: line.trim(), after: candidate.trim() })
+                    repairs.push(Repair { file: target.file.clone(), line: spot.line, kind: "clone", before: line.trim(), after: candidate.trim() })
                     left = now
                     solved = true
                 }
@@ -525,7 +532,7 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
         let undone = false
         for e in edits {
             if now.any({ c => c.fault.file == e.file && still_refused(c.fault, e.names) }) { std.sys.write_text(std.path.join(dir, e.file), e.before)?; undone = true }
-            else { repairs.append_move(changed_lines(e.file, e.before, e.after)) }
+            else { for r in changed_lines(e.file, (e.before.clone(), e.after.clone()), "syntax") { repairs.push(Repair { kind: if e.names.any({ n => names_whole(r.after, n) && !names_whole(r.before, n) }) { "rename" } else { "syntax" }, ..r.clone() }) } }
         }
         if undone { return check(dir, version)? }
         left = now
@@ -664,6 +671,8 @@ pub fn Upgrade.text(u: Upgrade) -> str {
             out.push("  ${r.file}:${r.line}\n$old    + ${r.after}\n")
         }
         if u.repairs.len() > SHOWN { out.push("  and ${u.repairs.len() - SHOWN} more, shown by `git diff`\n") }
+        let copies = u.repairs.filter({ r => r.kind == "clone" }).len()
+        if copies > 0 { out.push("  ${counted(copies, "line")} now ${if copies == 1 { "copies" } else { "copy" }} a value with `.clone()`. Check any that run often or hold a lot of data.\n") }
     }
     if u.problems.len() > 0 { out.push("\nLeft to fix: ${counted(u.problems.len(), "problem")}\n") }
     for p in u.problems {

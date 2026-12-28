@@ -218,7 +218,7 @@ priv fn declare(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<
         match result {
             .Works(now) => {
                 std.sys.Stdio.eprintln("declared ${m.name} in $manifest")
-                repairs.push(Repair { file: manifest.clone(), line: line_of(after, dep), before: "", after: dep.clone() })
+                repairs.push(Repair { file: manifest.clone(), line: line_of(after, dep), kind: "dependency", before: "", after: dep.clone() })
                 left = now.clone()
             }
             .Refused(why) => {
