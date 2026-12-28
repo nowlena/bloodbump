@@ -19,7 +19,7 @@ pub struct Problem {
 pub struct Repair {
     pub file: str
     pub line: u64
-    /// Why it was made: `rename`, `syntax`, `dependency`, `bound`, `clone` or `constant`.
+    /// Why it was made: `rename`, `syntax`, `dependency`, `bound`, `move`, `clone` or `constant`.
     pub kind: str
     pub before: str
     pub after: str
@@ -573,7 +573,10 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
         for spot in spots(left[at - 1].text, target.file) {
             if solved || spot.line > lines.len() { continue }
             let line = lines[spot.line - 1].clone()
-            for candidate in clone_candidates(line, spot.column) {
+            // Handing a value over costs nothing, so it is tried before copying it.
+            let candidates = move_candidates(line)
+            candidates.append_move(clone_candidates(line, spot.column))
+            for candidate in candidates {
                 if solved || spent >= REPAIR_CHECKS || tries >= REPAIR_TRIES { break }
                 std.sys.write_text(path, with_line(original, spot.line, candidate))?
                 tries += 1
@@ -587,7 +590,8 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
                 }
                 if improves(left, now, target, spot.line) {
                     std.sys.Stdio.eprintln("repaired ${target.file}:${spot.line}")
-                    repairs.push(Repair { file: target.file.clone(), line: spot.line, kind: "clone", before: line.trim(), after: candidate.trim() })
+                    let kind = if move_candidates(line).contains(candidate) { "move" } else { "clone" }
+                    repairs.push(Repair { file: target.file.clone(), line: spot.line, kind, before: line.trim(), after: candidate.trim() })
                     left = now
                     solved = true
                 }

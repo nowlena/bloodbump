@@ -9,6 +9,21 @@ struct Spot { line: u64, column: u64 }
 /// Since 0.0.24 taking an owned part out of a borrowed value must be written as a copy.
 pub fn may_need_clone(code: str) -> bool { code == "view_escapes" || code == "moved_read_param" }
 
+/// `for p in parts {` as `for p in move parts {`, which hands each item over instead of lending it.
+///
+/// The compiler accepts it only when the code owns `parts` and doesn't use it again, so nothing is lost.
+pub fn move_candidates(line: str) -> Vec<str> {
+    let body = line.trim_start()
+    if !body.starts_with("for ") { return [] }
+    let start = std.text.find_from(line, " in ", 0) catch { std.NotFound => return [] }
+    let from = start + 4
+    if from >= line.len() || !starts_path(line, from) { return [] }
+    let end = path_end(line, from)
+    // Only a plain name or field, followed by the loop's body. `move xs` and `mut xs` already say how.
+    if line[from..end].contains("[") || !holds(line, end, " {") { return [] }
+    ["${line[..from]}move ${line[from..]}"]
+}
+
 /// Every version of `line` with one more `.clone()`, likeliest first. `column` is where the compiler pointed.
 ///
 /// These are guesses. The caller keeps one only if the compiler then accepts that place.

@@ -67,6 +67,7 @@ make it. GitHub checks them too, and pull request titles.
 - The JSON fields, status names and exit codes are what agents rely on. Change them only with the README and `site/pages.blood`.
 - Every stop must say what to do next and whether files changed.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
+- Try the fix that copies nothing before the one that copies.
 - A change that compiles goes in `known_changes` only after running the same code on both versions shows it.
 - Never run code from a compared project. Only `blood check`, inside the sandbox.
 - Keep out personal data, local paths, tokens, and the names of projects a report covers. Only

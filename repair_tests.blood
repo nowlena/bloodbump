@@ -29,6 +29,12 @@ test "replacing a line leaves every other line alone" {
     assert with_line("a\nb", 9, "B") == "a\nb"
 }
 
+test "a loop over a name or a field is offered as a move, and nothing else is" {
+    assert move_candidates("    for p in parts { out.push(p) }") == ["    for p in move parts { out.push(p) }"]
+    assert move_candidates("for p in s.parts {") == ["for p in move s.parts {"]
+    for line in ["for p in move parts {", "for p in mut parts {", "for i in 0..n {", "for p in f(x) {", "for p in all[0] {", "for c in text.chars() {", "let a = b in c {", "for p in parts"] { assert move_candidates(line).is_empty() }
+}
+
 test "characters of several bytes are never cut in half" {
     let line = "    out.push(\"é → ü\", move p.mesh) // naïve"
     for column in 0..line.len() + 3 {

@@ -103,6 +103,7 @@ the old version, before anything was changed. Only the run that moves the projec
 | `syntax` | Replaced syntax that was removed, or a call that is no longer needed |
 | `dependency` | Listed a package in `package.blood` |
 | `bound` | Required `std.Storable` in generic code |
+| `move` | Handed a list over to a loop. Nothing is copied |
 | `clone` | Copied a value that is only borrowed |
 | `constant` | Wrote out a constant in a pattern, so that it keeps its meaning |
 
@@ -160,7 +161,8 @@ covers what all of them changed.
 7. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
    replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
    and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the
-   compiler refuses a borrowed value, it tries adding `.clone()` at the places the compiler names. Where it
+   compiler refuses a borrowed value, it first tries handing the whole list to the loop, which copies nothing.
+   If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names. Where it
    refuses `mut` in generic code, it adds the bound `std.Storable` there and in every caller that then needs
    it. The compiler judges each edit, and one that it refuses is undone.
 
