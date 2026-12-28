@@ -47,12 +47,72 @@ pub fn Release.fixed(r: Release) -> u64 {
 }
 
 /// Every release that was checked, newest first. Add a new one at the front.
-pub fn releases() -> Vec<Release> { [blood_0_0_25(), blood_0_0_24()] }
+pub fn releases() -> Vec<Release> { [blood_0_0_26(), blood_0_0_25(), blood_0_0_24()] }
 
 /// The newest release that broke something, which has the most to show.
 pub fn newest_break(all: [Release]) -> Release {
     for r in all { if r.broke > 0 { return r.clone() } }
     all[0].clone()
+}
+
+/// The figures in `reports/0.0.26.md`. Change both together.
+pub fn blood_0_0_26() -> Release {
+    Release {
+        version: "0.0.26", compared_with: "0.0.25", checked_on: "2026-12-28",
+        sample: "The projects are every public one we found on GitHub, leaving out forks and very large repositories.",
+        still_work: 154, broke: 61, already_broken: 41, not_judged: 9, fixed_by_rewrite: 2,
+        causes: [
+            Cause {
+                name: "Names that moved or are gone", projects: 22, fixed: 9,
+                why: "Terminal colors, window sizes, byte writers and others have new names, and many now live in a package of their own. Bloodbump renames them, then declares that package too.",
+                fix: "Use the new name, and declare its package",
+                examples: [
+                    Example { title: "A window size", before: "initial_size: ui.app.Size { w: 1180.0, h: 740.0 }", after: "initial_size: ui.Size { w: 1180.0, h: 740.0 }" },
+                    Example { title: "A terminal color", before: "tui.Color", after: "ui.tokens.PackedColor" },
+                ],
+            },
+            Cause {
+                name: "Packages that were not declared", projects: 11, fixed: 9,
+                why: "A package must now list every package its code uses, even one that another package brings in. Bloodbump adds the line. If that needs a permission your project has not given before, it shows you the line instead.",
+                fix: "List the package in package.blood",
+                examples: [
+                    Example { title: "package.blood", before: "deps: [\n    Dep { name: \"arrow\", source: .Blood }\n]", after: "deps: [\n    Dep { name: \"arrow\", source: .Blood }\n    Dep { name: \"lz4\", source: .Blood }\n]" },
+                ],
+            },
+            Cause {
+                name: "to_owned on a number", projects: 10, fixed: 9,
+                why: "Reading a number or a bool out of a borrowed value now gives the value itself, so .to_owned() is refused there. The fix does not compile on 0.0.25, so make it after upgrading.",
+                fix: "Remove .to_owned()",
+                examples: [
+                    Example { title: "A number found in a map", before: "if ids.get_view(name) is .Some(id) { return id.to_owned() }", after: "if ids.get_view(name) is .Some(id) { return id }" },
+                ],
+            },
+            Cause {
+                name: "A library that is also a program", projects: 6, fixed: 0,
+                why: "A package that another package depends on can no longer be a program too. Its main loses the right to use the machine, and its other code can no longer call its exported functions.",
+                fix: "Move main into a package of its own",
+                examples: [
+                    Example { title: "workspace.blood", before: "members: [\"lib\", \"app\"]", after: "members: [\"lib\", \"app\", \"lib_cli\"]" },
+                    Example { title: "lib_cli/package.blood, a new file", before: "", after: "Package {\n    name: \"lib_cli\"\n    entry: \"lib_cli.main\"\n    caps: [.Stdio]\n    deps: [Dep { name: \"lib\" }]\n}" },
+                    Example { title: "lib_cli/main.blood, a new file", before: "", after: "namespace lib_cli\n\npub fn main() {\n    provide { std.sys.Host } {\n        std.sys.Stdio.eprintln(lib.hello())\n    }\n}" },
+                ],
+            },
+            Cause {
+                name: "mut in generic code", projects: 6, fixed: 3,
+                why: "A value of a generic type might be borrowed, so it can no longer be passed as mut. Requiring std.Storable says the value is owned. A type with two bounds must also name the trait it calls. Callers then need the bound too, and Bloodbump follows them for you.",
+                fix: "Add the bound std.Storable",
+                examples: [
+                    Example { title: "A generic function that fills a value", before: "pub fn read<T: Quick>(n: u64) -> T {\n    let x = T.blank()\n    T.fill(mut x, n)\n    x\n}", after: "pub fn read<T: Quick + std.Storable>(n: u64) -> T {\n    let x = Quick.blank<T>()\n    Quick.fill<T>(mut x, n)\n    x\n}" },
+                ],
+            },
+            Cause {
+                name: "Everything else", projects: 6, fixed: 0,
+                why: "Two projects call walk.Options.new, which now takes paths instead of text: use walk.Options.from_strs. The rest are one project each: arguments that overlap, a view that outlives its value, a reserved export name, and a package that needs permissions.",
+                fix: "Follow the compiler's message",
+                examples: [],
+            },
+        ],
+    }
 }
 
 /// The figures in `reports/0.0.25.md`. Change both together.

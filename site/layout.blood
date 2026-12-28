@@ -185,20 +185,40 @@ pub fn change(e: Example, mut v: web.View<web.NoMsg>) {
             v.tabindex("0"); v.role("group")
             v.aria_label("${e.title}: before and after")
             let (old, new) = (e.before.lines(), e.after.lines())
-            for i in 0..new.len() {
-                let line = new[i]
-                if old.contains(line) { v.span { v => v.text("  $line\n") }; continue }
-                // Lines are replaced one for one when there are as many before as after.
-                let was = if old.len() == new.len() { old[i].clone() } else { "" }
-                let (from, to) = changed_part(was, line)
-                if !was.is_empty() {
-                    let (gone_from, gone_to) = changed_part(line, was)
-                    v.span { v => v.class("minus"); marked("-\u{2060}\u{a0}", was, "del", gone_from, gone_to, mut v) }
+            if old.len() == new.len() {
+                for i in 0..new.len() {
+                    if old[i] == new[i] { v.span { v => v.text("  ${new[i]}\n") }; continue }
+                    removed(old[i], changed_part(new[i], old[i]), mut v)
+                    added(new[i], changed_part(old[i], new[i]), mut v)
                 }
-                v.span { v => v.class("plus"); marked("+\u{a0}", line, "ins", from, to, mut v) }
+                return
             }
+            let (same, tail) = shared_lines(old, new)
+            for i in 0..same { v.span { v => v.text("  ${new[i]}\n") } }
+            // Whole lines that are gone need no mark inside them. The sign is enough.
+            for i in same..old.len() - tail { removed(old[i], (0, 0), mut v) }
+            for i in same..new.len() - tail { added(new[i], (0, new[i].len()), mut v) }
+            for i in new.len() - tail..new.len() { v.span { v => v.text("  ${new[i]}\n") } }
         }
     }
+}
+
+priv fn removed(line: str, part: (u64, u64), mut v: web.View<web.NoMsg>) {
+    v.span { v => v.class("minus"); marked("-\u{2060}\u{a0}", line, "del", part.0, part.1, mut v) }
+}
+
+priv fn added(line: str, part: (u64, u64), mut v: web.View<web.NoMsg>) {
+    v.span { v => v.class("plus"); marked("+\u{a0}", line, "ins", part.0, part.1, mut v) }
+}
+
+/// How many lines two texts share at the start, and then at the end.
+pub fn shared_lines(old: Vec<str>, new: Vec<str>) -> (u64, u64) {
+    let shortest = std.num.min(old.len(), new.len())
+    let start: u64 = 0
+    while start < shortest && old[start] == new[start] { start += 1 }
+    let end: u64 = 0
+    while end < shortest - start && old[old.len() - 1 - end] == new[new.len() - 1 - end] { end += 1 }
+    (start, end)
 }
 
 /// Where `line` differs from `other`: everything between what they share at the start and at the end.

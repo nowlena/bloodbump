@@ -8,6 +8,7 @@ test "the causes account for every project that broke" {
     }
     assert blood_0_0_24().total() == 120 && blood_0_0_24().fixed() == 12
     assert blood_0_0_25().total() == 219
+    assert blood_0_0_26().total() == 265 && blood_0_0_26().fixed() == 30
 }
 
 test "llms.txt has every status and step" {
@@ -25,6 +26,12 @@ test "only the characters that changed are marked" {
     let (c, d) = changed_part("ui.motion.Spring", "motion.Spring")
     assert c == d
     assert changed_part("", "new") == (0, 3)
+}
+
+test "removed and added lines are found between the ones that stay" {
+    assert shared_lines(["a", "x", "y", "b"], ["a", "b"]) == (1, 1)
+    assert shared_lines(["a", "b"], ["a", "new", "b"]) == (1, 1)
+    assert shared_lines(["a"], ["a", "new"]) == (1, 0)
 }
 
 test "a command is colored by its parts, and prose only by its address" {
@@ -47,7 +54,7 @@ test "JSON is split into keys, strings and numbers without losing any of it" {
 
 test "search engines list every page but the missing one" {
     let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
-    let r = blood_0_0_24()
+    let r = blood_0_0_26()
     for page in [home(files, r), releases_page(files, releases()), release_page(files, r), agents_page(files)] {
         let html = page.render()
         assert html.contains("rel=\"canonical\"") && !html.contains("noindex")
@@ -59,7 +66,7 @@ test "search engines list every page but the missing one" {
 test "a release that broke nothing says so, and the home page shows one that did" {
     let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
     assert release_page(files, blood_0_0_25()).render().contains("broke nothing we could find")
-    assert newest_break(releases()).version == "0.0.24"
+    assert newest_break(releases()).version == "0.0.26"
 }
 
 test "the list of releases links to each one" {

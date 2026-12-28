@@ -74,7 +74,7 @@ priv fn point(title: str, text: str, mut v: web.View<web.NoMsg>) {
 /// The line that jumps when a release breaks things and settles higher. Phones get a narrower drawing,
 /// so its labels stay readable.
 priv fn pulse(r: Release, mut v: web.View<web.NoMsg>) {
-    let label = "A flat line at Blood ${r.compared_with} that jumps at ${r.version}, where ${r.broke} of ${r.still_work + r.broke} projects broke, and settles higher at 0.0.25"
+    let label = "A flat line at Blood ${r.compared_with} that jumps at ${r.version}, where ${r.broke} of ${r.still_work + r.broke} projects broke, and settles higher where Bloodbump got ${r.fixed()} of them compiling again"
     let note = "${r.broke} of ${r.still_work + r.broke} broke"
     v.svg("0 0 1280 380") { v =>
         v.class("pulse wide"); v.role("img"); v.aria_label(label)
@@ -83,7 +83,8 @@ priv fn pulse(r: Release, mut v: web.View<web.NoMsg>) {
         mark("60", "350", r.compared_with, mut v)
         mark("576", "250", r.version, mut v)
         v.svg_text { v => v.attr("x", "576"); v.attr("y", "284"); v.class("note"); v.text(note) }
-        mark("1050", "240", "0.0.25", mut v)
+        mark("960", "240", "${r.fixed()} fixed", mut v)
+        v.svg_text { v => v.attr("x", "960"); v.attr("y", "274"); v.class("note"); v.text("with one command") }
     }
     v.svg("0 0 390 260") { v =>
         v.class("pulse narrow"); v.role("img"); v.aria_label(label)
@@ -92,7 +93,7 @@ priv fn pulse(r: Release, mut v: web.View<web.NoMsg>) {
         mark("24", "226", r.compared_with, mut v)
         mark("146", "172", r.version, mut v)
         v.svg_text { v => v.attr("x", "146"); v.attr("y", "194"); v.class("note"); v.text(note) }
-        mark("300", "156", "0.0.25", mut v)
+        mark("286", "156", "${r.fixed()} fixed", mut v)
     }
 }
 
