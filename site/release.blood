@@ -24,6 +24,8 @@ pub struct Release {
     pub version: str
     pub compared_with: str
     pub checked_on: str
+    /// How the projects were chosen, in a sentence.
+    pub sample: str
     pub still_work: u64
     pub broke: u64
     pub already_broken: u64
@@ -45,12 +47,29 @@ pub fn Release.fixed(r: Release) -> u64 {
 }
 
 /// Every release that was checked, newest first. Add a new one at the front.
-pub fn releases() -> Vec<Release> { [blood_0_0_24()] }
+pub fn releases() -> Vec<Release> { [blood_0_0_25(), blood_0_0_24()] }
+
+/// The newest release that broke something, which has the most to show.
+pub fn newest_break(all: [Release]) -> Release {
+    for r in all { if r.broke > 0 { return r.clone() } }
+    all[0].clone()
+}
+
+/// The figures in `reports/0.0.25.md`. Change both together.
+pub fn blood_0_0_25() -> Release {
+    Release {
+        version: "0.0.25", compared_with: "0.0.24", checked_on: "2026-12-28",
+        sample: "The projects are every public one we found on GitHub, leaving out forks and very large repositories.",
+        still_work: 160, broke: 0, already_broken: 47, not_judged: 12, fixed_by_rewrite: 0,
+        causes: [],
+    }
+}
 
 /// The figures in `reports/0.0.24.md`. Change both together.
 pub fn blood_0_0_24() -> Release {
     Release {
         version: "0.0.24", compared_with: "0.0.23", checked_on: "2026-12-28",
+        sample: "The projects weren't picked at random: those set to 0.0.23 were tried first.",
         still_work: 76, broke: 23, already_broken: 10, not_judged: 11, fixed_by_rewrite: 6,
         causes: [
             Cause {

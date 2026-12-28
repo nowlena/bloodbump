@@ -1,16 +1,17 @@
 namespace site
 
 test "the causes account for every project that broke" {
-    let r = blood_0_0_24()
-    let (n, fixed): (u64, u64) = (0, 0)
-    for c in r.causes { n += c.projects; fixed += c.fixed; assert c.fixed <= c.projects }
-    assert n == r.broke
-    assert r.total() == 120
-    assert fixed == 12
+    for r in releases() {
+        let n: u64 = 0
+        for c in r.causes { n += c.projects; assert c.fixed <= c.projects }
+        assert n == r.broke
+    }
+    assert blood_0_0_24().total() == 120 && blood_0_0_24().fixed() == 12
+    assert blood_0_0_25().total() == 219
 }
 
 test "llms.txt has every status and step" {
-    let text = llms_text(blood_0_0_24())
+    let text = llms_text(releases())
     for s in statuses() { assert text.contains("`${s.name}`") }
     for s in steps() { assert text.contains(s) }
 }
@@ -53,6 +54,12 @@ test "search engines list every page but the missing one" {
     }
     let missing = missing_page(files).render()
     assert missing.contains("noindex") && !missing.contains("rel=\"canonical\"")
+}
+
+test "a release that broke nothing says so, and the home page shows one that did" {
+    let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
+    assert release_page(files, blood_0_0_25()).render().contains("broke nothing we could find")
+    assert newest_break(releases()).version == "0.0.24"
 }
 
 test "the list of releases links to each one" {

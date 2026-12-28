@@ -35,11 +35,11 @@ pub fn document(files: Files, about: About, body: (mut web.View<web.NoMsg>) -> (
         }
         v.nav { v =>
             v.aria_label("Main")
-            for (path, name) in [(newest.path(), "What broke"), ("/agents/", "For agents")] {
+            for (path, name) in [("/releases/", "What broke"), ("/agents/", "For agents")] {
                 v.a(path) { v =>
                     if path == about.path { v.aria("current", "page") }
-                    // The list of releases is in the same part of the site, though it isn't this link's page.
-                    else if about.path == "/releases/" && path.starts_with(about.path) { v.aria("current", "true") }
+                    // Other pages in the same part of the site, though they aren't this link's page.
+                    else if about.path != "/" && (path.starts_with(about.path) || about.path.starts_with(path)) { v.aria("current", "true") }
                     v.text(name)
                 }
             }
@@ -185,16 +185,17 @@ pub fn change(e: Example, mut v: web.View<web.NoMsg>) {
             v.tabindex("0"); v.role("group")
             v.aria_label("${e.title}: before and after")
             let (old, new) = (e.before.lines(), e.after.lines())
-            // An example that replaces a line has one line on each side.
-            let was = if old.len() == 1 && new.len() == 1 { old[0].clone() } else { "" }
-            for line in new {
+            for i in 0..new.len() {
+                let line = new[i]
                 if old.contains(line) { v.span { v => v.text("  $line\n") }; continue }
+                // Lines are replaced one for one when there are as many before as after.
+                let was = if old.len() == new.len() { old[i].clone() } else { "" }
                 let (from, to) = changed_part(was, line)
                 if !was.is_empty() {
                     let (gone_from, gone_to) = changed_part(line, was)
-                    v.span { v => v.class("minus"); marked("- ", was, "del", gone_from, gone_to, mut v) }
+                    v.span { v => v.class("minus"); marked("-\u{2060}\u{a0}", was, "del", gone_from, gone_to, mut v) }
                 }
-                v.span { v => v.class("plus"); marked("+ ", line, "ins", from, to, mut v) }
+                v.span { v => v.class("plus"); marked("+\u{a0}", line, "ins", from, to, mut v) }
             }
         }
     }
@@ -210,6 +211,7 @@ pub fn changed_part(other: str, line: str) -> (u64, u64) {
     (start, line.len() - end)
 }
 
+/// The invisible characters in `sign` keep a long word on the same line as it.
 priv fn marked(sign: str, line: str, tag: str, from: u64, to: u64, mut v: web.View<web.NoMsg>) {
     v.el("i") { v => v.class("heard"); v.text(if tag == "del" { "Before: " } else { "After: " }) }
     v.el("b") { v => v.aria_hidden(); v.text(sign) }
@@ -255,13 +257,13 @@ pub fn counts(r: Release, mut v: web.View<web.NoMsg>) {
         // Safari stops calling it a list once its bullets are hidden.
         v.class("counts"); v.role("list")
         count(r.still_work, "still work", "steady", "h3l2 -9l2 9h3", mut v)
-        count(r.broke, "broke", "spike", "h2l2 -17l3 25l1 -8h2", mut v)
+        count(r.broke, "broke", if r.broke == 0 { "steady" } else { "spike" }, "h2l2 -17l3 25l1 -8h2", mut v)
         count(r.already_broken, "already broken", "flat", "h6m4 0", mut v)
         count(r.not_judged, "not judged", "faint", "m3 0h3m4 0", mut v)
     }
 }
 
-priv fn count(n: u64, label: str, kind: str, beat: str, mut v: web.View<web.NoMsg>) {
+pub fn count(n: u64, label: str, kind: str, beat: str, mut v: web.View<web.NoMsg>) {
     v.li { v =>
         v.class(kind)
         v.p { v => v.strong { v => v.text("$n") }; v.text(" $label") }
