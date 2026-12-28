@@ -64,6 +64,9 @@ const CHANNEL: str = "https://anoma.ly/release/blood/cli/stable.json"
 /// Whole-project checks spent on repairs, so a badly broken project still finishes.
 const REPAIR_CHECKS: u64 = 60
 
+/// One-file checks spent on repairs. They take about a second where a whole project can take fifteen.
+const REPAIR_TRIES: u64 = 400
+
 const MINUTE: u64 = 60_000_000_000
 
 /// A compiler complaint: the parsed fault and the text it came from.
@@ -341,6 +344,14 @@ priv fn check(dir: str, version: str) -> Vec<Complaint> needs { std.sys.Process 
     }
 }
 
+/// Whether checking `target`'s file alone still refuses that place. A file that can't be checked alone doesn't rule an edit out.
+priv fn still_wrong(dir: str, version: str, target: Fault, line: u64) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let answer = std.sys.Process.run_status(blood(dir, version, ["check", "--json", "--all-errors", target.file.clone()]))?
+    let read: Option<Vec<Complaint>> = try read_check(answer.stdout)
+    let .Some(now) = read else { return false }
+    now.any({ c => c.fault == target || (c.fault.file == target.file && c.fault.line == line) })
+}
+
 /// Reads `blood check --json`. A failure that names no code is not something an edit can fix.
 pub fn read_check(output: str) -> Vec<Complaint> fails { std.json.Bad, Refusal } {
     let checked = std.json.decode<Checked>(output)?
@@ -366,6 +377,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     let copies = copied_packages(dir)?
     let left = start
     let spent: u64 = 0
+    let tries: u64 = 0
     let at: u64 = 0
     while at < left.len() && spent < REPAIR_CHECKS {
         let target = left[at].fault.clone()
@@ -380,8 +392,13 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
             if solved || spot.line > lines.len() { continue }
             let line = lines[spot.line - 1].clone()
             for candidate in clone_candidates(line, spot.column) {
-                if solved || spent >= REPAIR_CHECKS { break }
+                if solved || spent >= REPAIR_CHECKS || tries >= REPAIR_TRIES { break }
                 std.sys.write_text(path, with_line(original, spot.line, candidate))?
+                tries += 1
+                let wrong = still_wrong(dir, version, target, spot.line) catch {
+                    e => { std.sys.write_text(path, original)?; fail e }
+                }
+                if wrong { continue }
                 spent += 1
                 let now = check(dir, version) catch {
                     e => { std.sys.write_text(path, original)?; fail e }
