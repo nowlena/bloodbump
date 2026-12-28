@@ -27,6 +27,10 @@ blood check && blood test && blood lint && blood build bloodbump.main -o ./blood
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
+| `scripts/install.sh` | What people run to install the program |
+| `scripts/package.sh` | Builds the program for one system; the release job runs it |
+| `scripts/smoke.sh` | Upgrades a small broken project from start to finish |
+| `scripts/stay-current.sh` | Upgrades this repository with its own tool |
 
 ## Rules
 
@@ -35,4 +39,5 @@ blood check && blood test && blood lint && blood build bloodbump.main -o ./blood
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
 - Never run code from a compared project. Only `blood check`, inside the sandbox.
 - Keep out personal data, local paths, tokens, and the names of projects a report covers.
+- The version is in both `package.blood` and `main.blood`. Change them together.
 - Don't change the Blood version by hand. Run `./bloodbump upgrade`, so we use our own tool.

@@ -1,0 +1,96 @@
+name: Release
+# Builds the program for each system and tests it on a fresh machine. Run it by hand; it publishes a
+# GitHub release only when asked to.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release for the version in package.blood
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    # An old system, so the program also runs on newer ones.
+    container: almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+    timeout-minutes: 20
+    steps:
+      - run: dnf -yq install clang lld git tar gzip binutils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: scripts/package.sh linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: scripts/package.sh macos-arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-arm64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  checksums:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum *.tar.gz | tee SHA256SUMS.txt && [ "$(wc -l < SHA256SUMS.txt)" -eq 3 ]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: dist
+          retention-days: 7
+
+  test:
+    needs: checksums
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: release, path: dist }
+      - run: |
+          BLOODBUMP_URL="file://$PWD/dist" sh scripts/install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/blood
+      - run: scripts/smoke.sh
+
+  publish:
+    if: inputs.publish
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: release, path: dist }
+      - run: |
+          version=$(sed -n 's/^ *version: "\([0-9.]*\)".*/\1/p' package.blood)
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "bloodbump $version" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
