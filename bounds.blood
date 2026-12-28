@@ -104,10 +104,15 @@ pub fn unclear_call(f: Fault) -> Option<(str, str)> {
 struct Undo { files: Vec<(str, str)> }
 
 /// Saves `text` as `file`, and remembers what was there the first time.
-priv fn Undo.write(mut u: Undo, dir: str, file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+priv fn Undo.write(mut u: Undo, dir: str, file: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let path = std.path.join(dir, file)
     if !u.files.any({ f => f.0 == file }) { u.files.push((file.clone(), std.sys.Fs.read_text(path)?)) }
-    std.sys.write_text(path, text)?
+    let all: Vec<Trial> = []
+    for (name, before) in u.files {
+        let at = std.path.join(dir, name)
+        all.push(Trial { path: at.clone(), before: before.clone(), after: if name == file { text.clone() } else { std.sys.Fs.read_text(at)? } })
+    }
+    try_texts(dir, all)?
 }
 
 /// Requires `std.Storable` where 0.0.26 refuses `mut` on a generic value because the value might be borrowed.
@@ -147,6 +152,7 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, copies
                     solved = true
                 }
                 else { restore(dir, undo.files)? }
+                settle(dir)?
             }
         }
         if solved { at = 0 }

@@ -89,6 +89,57 @@ priv fn sources(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process
 
 pub fn is_manifest(file: str) -> bool { base_name(file) == "package.blood" || base_name(file) == "workspace.blood" }
 
+/// An edit that the compiler has not judged yet, kept where a later run can find it.
+///
+/// `after` is empty for a file that Blood writes itself while the edit is tried, such as package.lock.
+@derive(std.Json)
+struct Trial { path: str, before: str, after: str }
+
+/// Where the edit being tried is noted: inside Git's own folder, so it never shows up in the project.
+priv fn trial_note(dir: str) -> Option<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let .Some(answer) = git(dir, ["rev-parse", "--git-path", "bloodbump-trial.json"])? else { return .None }
+    .Some(std.path.join(dir, answer.trim()))
+}
+
+/// Writes an edit that may have to be undone. If the program is stopped before `settle`, the next run undoes it.
+priv fn try_text(dir: str, path: str, texts: (str, str)) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try_texts(dir, [Trial { path: path.clone(), before: texts.0.clone(), after: texts.1.clone() }])?
+}
+
+/// Writes one edit that takes several files. All of them are noted before the first one changes.
+priv fn try_texts(dir: str, all: Vec<Trial>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if trial_note(dir)? is .Some(note) { std.sys.write_text(note, std.json.encode(all))? }
+    for t in all { if !t.after.is_empty() { std.sys.write_text(t.path, t.after)? } }
+}
+
+/// Forgets the last trial, once its file holds what it should.
+priv fn settle(dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(note) = trial_note(dir)? else { return }
+    if std.sys.Fs.exists(note)? { std.sys.Fs.remove(note)? }
+}
+
+/// Undoes an edit that an earlier run was still trying when it was stopped.
+priv fn put_back(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(note) = trial_note(dir)? else { return }
+    if !std.sys.Fs.exists(note)? { return }
+    let said: Option<str> = try std.sys.Fs.read_text(note)
+    let read: Option<Vec<Trial>> = try std.json.decode<Vec<Trial>>(said ?? "")
+    let all: Vec<Trial> = read ?? []
+    let undone: u64 = 0
+    for t in all {
+        if t.after.is_empty() { continue }
+        let now: Option<str> = try std.sys.Fs.read_text(t.path)
+        // Leave the file alone if someone has worked on it since.
+        if now != .Some(t.after.clone()) { continue }
+        std.sys.write_text(t.path, t.before)?
+        std.sys.Stdio.eprintln("undid an edit that an earlier run was still trying in ${t.path}")
+        undone += 1
+    }
+    // What Blood wrote belongs to the edit, so it goes back only along with it.
+    if undone > 0 { for t in all { if t.after.is_empty() { std.sys.write_text(t.path, t.before)? } } }
+    std.sys.Fs.remove(note)?
+}
+
 /// Files that Git lists as changed or new.
 priv fn changed_files(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
     let status = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "."])? ?? ""

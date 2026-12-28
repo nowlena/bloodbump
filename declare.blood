@@ -230,32 +230,40 @@ priv fn declare(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<
         let source = if m.external { ", source: .Blood" } else { "" }
         let dep = "Dep { name: \"${m.name}\"$source }"
         let edited = before.clone()
+        let trials: Vec<Trial> = [Trial { path: std.path.join(dir, f.0), before: f.1.clone(), after: "" } for f in originals if f.0 == "package.lock"]
         for (name, text) in originals {
             if name == "package.lock" { continue }
             let .Some((given, rest)) = without_grant(text, m.name) else { continue }
             if !given.is_empty() { dep = "Dep { name: \"${m.name}\"$source, $given }" }
-            if name == manifest { edited = rest } else { std.sys.write_text(std.path.join(dir, name), rest)? }
+            if name == manifest { edited = rest } else { trials.push(Trial { path: std.path.join(dir, name), before: text.clone(), after: rest }) }
             break
         }
-        let .Some(after) = with_dep(edited, m.list(), dep) else { restore(dir, originals)?; continue }
-        std.sys.write_text(std.path.join(dir, manifest), after)?
+        let .Some(after) = with_dep(edited, m.list(), dep) else { continue }
+        trials.push(Trial { path: std.path.join(dir, manifest), before: before.clone(), after: after.clone() })
+        try_texts(dir, trials)?
         let result = try_manifest(dir, version, m, locked) catch { e => { restore(dir, originals)?; fail e } }
         match result {
             .Works(now) => {
+                settle(dir)?
                 std.sys.Stdio.eprintln("declared ${m.name} in $manifest")
                 repairs.push(Repair { file: manifest.clone(), line: line_of(after, dep), kind: "dependency", before: "", after: dep.clone() })
                 left = now.clone()
             }
             .Refused(why) => {
                 restore(dir, originals)?
+                settle(dir)?
                 let .Some(wanted) = wanted_dep(why, m.name) else {
                     if cycle_in(why) is .Some(refusal) { offers.push(Offer { missing: m.clone(), manifest: manifest.clone(), dep, refusal }) }
                     continue
                 }
                 let .Some(asked) = with_dep(before, m.list(), wanted) else { continue }
-                std.sys.write_text(std.path.join(dir, manifest), asked)?
+                // This gives a permission that nobody approved yet, so a run that is stopped here must not leave it.
+                let lock = [t.clone() for t in trials if t.after.is_empty()]
+                lock.push(Trial { path: std.path.join(dir, manifest), before: before.clone(), after: asked })
+                try_texts(dir, lock)?
                 let second = try_manifest(dir, version, m, locked) catch { e => { restore(dir, originals)?; fail e } }
                 restore(dir, originals)?
+                settle(dir)?
                 if second is .Works(_) { offers.push(Offer { missing: m.clone(), manifest: manifest.clone(), dep: wanted }) }
             }
         }

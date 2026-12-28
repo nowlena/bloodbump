@@ -34,7 +34,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `rename.blood` | Applies Blood's own list of renames, and replaces removed syntax |
 | `meaning.blood` | Changes that compile and work differently: the `warnings`, and constants in patterns |
 | `code.blood` | Reads Blood code without its comments and texts. Every search in code goes through it |
-| `safety.blood` | The project's own files, and what a run that stopped left behind |
+| `safety.blood` | The project's own files, what a stopped run left behind, and undoing an edit that was being tried |
 | `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |
 | `fault.blood` | Reads the compiler's diagnostics |
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |
@@ -69,6 +69,7 @@ make it. GitHub checks them too, and pull request titles.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
 - Try the fix that copies nothing before the one that copies.
 - A change that compiles goes in `known_changes` only after running the same code on both versions shows it.
+- Write an edit that the compiler has not judged with `try_text` or `try_texts`, and call `settle` after, so a run that is killed leaves nothing behind.
 - Never run code from a compared project. Only `blood check`, inside the sandbox.
 - Keep out personal data, local paths, tokens, and the names of projects a report covers. Only
   the projects in `site/upgraded.blood` are named.

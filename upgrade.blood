@@ -202,6 +202,7 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
     let moving = from != to
     if moving && is_newer(from, to) { fail Refusal { why: "$to is older than $from." } }
+    put_back(dir)?
     if moving && !choices.allow_dirty { require_clean(dir)? }
     let start = snapshot(dir)?
     move_project(dir, from, to, choices.run_tests) catch {
@@ -598,7 +599,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
             candidates.append_move(clone_candidates(line, spot.column))
             for candidate in candidates {
                 if solved || spent >= REPAIR_CHECKS || tries >= REPAIR_TRIES { break }
-                std.sys.write_text(path, with_line(original, spot.line, candidate))?
+                try_text(dir, path, (original.clone(), with_line(original, spot.line, candidate)))?
                 tries += 1
                 let wrong = still_wrong(dir, version, left, target, spot.line) catch {
                     e => { std.sys.write_text(path, original)?; fail e }
@@ -618,6 +619,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
             }
         }
         if solved { at = 0 } else { std.sys.write_text(path, original)? }
+        settle(dir)?
     }
     limited = at < left.len()
     left
@@ -668,13 +670,14 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
             if copied { edits[at].after = without_copy(edits[at].before, edits[at].after, f.line, column_of(c.text, f)) }
         }
         if !edits.any({ e => e.before != e.after }) { return left }
-        for e in edits { std.sys.write_text(std.path.join(dir, e.file), e.after)? }
+        try_texts(dir, [Trial { path: std.path.join(dir, e.file), before: e.before.clone(), after: e.after.clone() } for e in edits])?
         let now = check(dir, version)?
         let undone = false
         for e in edits {
             if now.any({ c => c.fault.file == e.file && still_refused(c.fault, e.names) }) { std.sys.write_text(std.path.join(dir, e.file), e.before)?; undone = true }
             else { for r in changed_lines(e.file, (e.before.clone(), e.after.clone()), "syntax") { repairs.push(Repair { kind: if e.names.any({ n => names_whole(r.after, n) && !names_whole(r.before, n) }) { "rename" } else { "syntax" }, ..r.clone() }) } }
         }
+        settle(dir)?
         if undone { return check(dir, version)? }
         left = now
     }

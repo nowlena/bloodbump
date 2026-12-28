@@ -173,6 +173,8 @@ covers what all of them changed.
 
 If the project is already on the target version, only steps 7 and 8 run. That is how you check your edits.
 
+You can stop a run at any time. If it was in the middle of trying an edit, the next run undoes that edit first.
+
 It never commits, pushes or sends your code anywhere. It reads the newest version number from the same
 address as Blood's own updater, and the release's commit, checksums and package lists from GitHub. Blood
 downloads compilers and packages from GitHub.

@@ -289,14 +289,15 @@ priv fn keep_constants(dir: str, from: str, files: Vec<(str, str)>, mut repairs:
 priv fn compiles_with(dir: str, version: str, path: str, texts: (str, str)) -> bool
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let before = texts.0.clone()
-    std.sys.write_text(path, texts.1)?
+    try_text(dir, path, texts)?
     let left = check(dir, version) catch {
         // A file that no longer parses can stop the whole check.
-        Refusal { .. } => { std.sys.write_text(path, before)?; return false }
+        Refusal { .. } => { std.sys.write_text(path, before)?; settle(dir)?; return false }
         e => { std.sys.write_text(path, before)?; fail e }
     }
     let works = left.is_empty()
     if !works { std.sys.write_text(path, before)? }
+    settle(dir)?
     works
 }
 
