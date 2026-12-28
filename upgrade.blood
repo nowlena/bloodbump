@@ -243,9 +243,10 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     std.sys.Stdio.eprintln("checking on $to")
     let left = check(dir, to)?
     let repairs: Vec<Repair> = []
-    if left.len() > 0 { left = repair(dir, to, move left, mut repairs)? }
+    let offers: Vec<Offer> = []
+    if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: problems(left), repairs,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_offers(problems(left), offers), repairs,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
     if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
@@ -377,10 +378,14 @@ priv fn explain_missing(message: str) -> str {
 }
 
 /// Tries small edits one at a time and keeps only those after which the compiler accepts that place.
-priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>, mut offers: Vec<Offer>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let copies = copied_packages(dir)?
     let left = rename(dir, version, start, copies, mut repairs)?
+    // A moved name can belong to a package that isn't declared yet, and declaring it can reveal more moved names.
+    let declared = repairs.len()
+    left = declare(dir, version, move left, copies, mut repairs, mut offers)?
+    if repairs.len() > declared { left = rename(dir, version, left, copies, mut repairs)? }
     let spent: u64 = 0
     let tries: u64 = 0
     let at: u64 = 0
@@ -523,6 +528,17 @@ pub fn is_inside(file: str) -> bool {
     !file.split("/").any({ part => part == ".." })
 }
 
+/// `all` with the exact line to add where one was tried.
+pub fn with_offers(all: Vec<Problem>, offers: Vec<Offer>) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    for p in all {
+        let wanted = Missing.parse(p.message)
+        let offer = offers.find({ o => wanted is .Some(m) && m.name == o.missing.name && m.user == o.missing.user })
+        if offer is .Some(o) { out.push(Problem { advice: o.advice(), ..p.clone() }) } else { out.push(p.clone()) }
+    }
+    out
+}
+
 pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
     let found: Vec<Problem> = []
     for c in complaints {
@@ -582,7 +598,10 @@ pub fn Upgrade.text(u: Upgrade) -> str {
     let out = "${u.headline()}\n"
     if u.repairs.len() > 0 {
         out.push("\nFixed for you: ${counted(u.repairs.len(), "line")}\n")
-        for r in u.repairs.slice(0, std.num.min(u.repairs.len(), SHOWN)) { out.push("  ${r.file}:${r.line}\n    - ${r.before}\n    + ${r.after}\n") }
+        for r in u.repairs.slice(0, std.num.min(u.repairs.len(), SHOWN)) {
+            let old = if r.before.is_empty() { "" } else { "    - ${r.before}\n" }
+            out.push("  ${r.file}:${r.line}\n$old    + ${r.after}\n")
+        }
         if u.repairs.len() > SHOWN { out.push("  and ${u.repairs.len() - SHOWN} more, shown by `git diff`\n") }
     }
     if u.problems.len() > 0 { out.push("\nLeft to fix: ${counted(u.problems.len(), "problem")}\n") }

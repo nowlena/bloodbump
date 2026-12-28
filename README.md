@@ -12,7 +12,7 @@ it leaves behind, including projects that keep their own copies of Blood's packa
 ```sh
 bloodbump status             # is this project on the newest Blood?
 bloodbump upgrade            # move it to the newest Blood
-bloodbump upgrade --to 0.0.25
+bloodbump upgrade --to 0.0.26
 ```
 
 Add `--json` to either command for one JSON object on stdout. Progress goes to stderr.
@@ -104,9 +104,13 @@ project is current, 1 when a newer version exists and 2 when it can't tell.
 5. Runs `blood pkg update` and `blood rewrite` for the new version. This also updates the packages in
    `package.lock`. A project that doesn't pin `toolchain` in its manifest is not given a pin.
 6. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
-   replaces syntax the compiler says was removed. It drops `.to_owned()` from plain
-   numbers, which 0.0.26 refuses. Where the compiler refuses a borrowed value, it tries adding `.clone()`
-   at the places the compiler names. The compiler judges each edit, and one that it refuses is undone.
+   replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
+   and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the
+   compiler refuses a borrowed value, it tries adding `.clone()` at the places the compiler names. The
+   compiler judges each edit, and one that it refuses is undone.
+
+   It never approves a permission. A package keeps the ones your project already grants it. If it needs a
+   new one, the exact line to add is in that problem's `advice`, for you to decide.
 7. Runs `blood test`, which runs the project's own code.
 
 If the project is already on the target version, only steps 6 and 7 run. That is how you check your edits.

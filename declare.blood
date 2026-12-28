@@ -1,0 +1,225 @@
+namespace bloodbump
+
+/// A package that `user`'s code names and its package.blood doesn't list.
+@derive(Eq, Show)
+pub struct Missing {
+    pub name: str
+    pub user: str
+    /// Whether it is downloaded, so its `Dep` must say from where.
+    pub external: bool
+    /// Whether only tests use it.
+    pub tests: bool
+}
+
+/// Reads the compiler's `undeclared_dep` message. A package listed only for tests is left to a person.
+pub fn Missing.parse(message: str) -> Option<Missing> {
+    let parts = message.split("`")
+    if parts.len() < 10 || parts[2] != " belongs to package " || parts[4] != ", which package " || !message.contains(" does not list in ") { return .None }
+    .Some(Missing {
+        name: parts[3].clone(), user: parts[5].clone(),
+        external: message.contains(" with its `source`"), tests: message.contains(" or `test_deps`"),
+    })
+}
+
+/// Every missing package once. It is only for tests when no other code uses it.
+pub fn Missing.collect(complaints: Vec<Complaint>) -> Vec<(Missing, str)> {
+    let found: Vec<(Missing, str)> = []
+    for c in complaints {
+        if c.fault.code != "undeclared_dep" || !is_inside(c.fault.file) { continue }
+        let .Some(m) = Missing.parse(c.fault.message) else { continue }
+        match found.find_index({ f => f.0.name == m.name && f.0.user == m.user }) {
+            .Some(at) => { if !m.tests { found[at].0.tests = false } }
+            .None => found.push((m, c.fault.file.clone()))
+        }
+    }
+    found
+}
+
+/// `manifest` with `dep` added to `key`, which is `deps` or `test_deps`, in the style it is written in.
+pub fn with_dep(manifest: str, key: str, dep: str) -> Option<str> {
+    let lines = manifest.split("\n")
+    for i in 0..lines.len() {
+        let body = lines[i].trim_start()
+        let indent = lines[i][..lines[i].len() - body.len()].clone()
+        if !body.starts_with("$key: [") { continue }
+        let open = indent.len() + key.len() + 3
+        let rest = lines[i][open..].clone()
+        if rest.trim().is_empty() {
+            // One package to a line. Follow the next line's indent, and its comma if it has one.
+            let next = if i + 1 < lines.len() { lines[i + 1].clone() } else { "" }
+            let inner = next[..next.len() - next.trim_start().len()].clone()
+            let comma = if next.trim().ends_with(",") { "," } else { "" }
+            if next.trim_start().starts_with("]") { lines[i].push("\n$indent    $dep") } else { lines[i].push("\n$inner$dep$comma") }
+        }
+        else {
+            let gap = if rest.trim_start().starts_with("]") { "" } else { ", " }
+            lines[i] = "${lines[i][..open]}$dep$gap$rest"
+        }
+        return .Some(std.text.join(lines, "\n"))
+    }
+    for i in 0..lines.len() {
+        let body = lines[i].trim_start()
+        if !body.starts_with("name: \"") { continue }
+        let indent = lines[i][..lines[i].len() - body.len()].clone()
+        let comma = if body.trim().ends_with(",") { "," } else { "" }
+        lines[i].push("\n$indent$key: [$dep]$comma")
+        return .Some(std.text.join(lines, "\n"))
+    }
+    .None
+}
+
+/// The package.blood nearest above `file`.
+priv fn manifest_above(dir: str, file: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parts = file.split("/")
+    for up in 1..parts.len() + 1 {
+        let folder = std.text.join(parts.slice(0, parts.len() - up), "/")
+        let path = if folder.is_empty() { "package.blood" } else { "$folder/package.blood" }
+        if std.sys.Fs.exists(std.path.join(dir, path))? { return .Some(path) }
+    }
+    .None
+}
+
+/// Whether package.lock says that `name` comes from Blood's own repository.
+pub fn is_from_blood(lock: str, name: str) -> bool {
+    for part in lock.split("LockedDep {") {
+        if part.contains("name: \"$name\"\n") { return part.contains("url: \"https://github.com/anomalyco/blood.git\"") }
+    }
+    false
+}
+
+/// A package whose line needs a permission that only a person should give. The line was tried and it works.
+@derive(Eq, Show)
+pub struct Offer { pub missing: Missing, pub manifest: str, pub dep: str }
+
+/// What to do about it, for the person who decides.
+pub fn Offer.advice(o: Offer) -> str {
+    "Add `${o.dep}` to `${o.missing.list()}` in ${o.manifest}. This line was tried and it clears the problem. It lets `${o.missing.name}` use what the line names, and Blood wants a person to approve that, so it was not added for you."
+}
+
+pub fn Missing.list(m: Missing) -> str { if m.tests { "test_deps" } else { "deps" } }
+
+/// The line that `blood pkg lock` asks for when a package needs permissions.
+pub fn wanted_dep(output: str, name: str) -> Option<str> {
+    let start = "manifest: Dep { name: \"$name\""
+    for raw in output.lines() {
+        let line = raw.trim()
+        if line.starts_with(start) && line.ends_with("}") { return .Some(line[10..].clone()) }
+    }
+    .None
+}
+
+/// The permissions that `manifest` already grants `name` through another package, and `manifest` without that grant.
+///
+/// Blood wants these on the package's own `Dep` once it is declared. Moving them approves nothing new.
+pub fn without_grant(manifest: str, name: str) -> Option<(str, str)> {
+    let found: Option<(str, str)> = .None
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(manifest, "Grant {", from) catch { std.NotFound => break }
+        let end = std.text.find_from(manifest, "}", at) catch { std.NotFound => break }
+        from = end + 1
+        let grant = manifest[at..from].clone()
+        let close = std.text.find_from(grant, "]", 0) catch { std.NotFound => continue }
+        if !grant[..close].clone().trim_end().ends_with("\"$name\"") || !grant[..close].clone().contains("via: [") { continue }
+        // Two grants can differ, and choosing between them is a person's call.
+        if found.is_some() { return .None }
+        let given = grant[close + 1..grant.len() - 1].clone().trim()
+        let words = if given.starts_with(",") { given[1..].clone().trim() } else { given.clone() }
+        found = .Some((words.clone(), without_entry(manifest, at, from)))
+    }
+    found
+}
+
+/// `text` without the list entry between two places, and without its line when nothing else is on it.
+priv fn without_entry(text: str, start: u64, end: u64) -> str {
+    let (head, tail) = (text[..start].clone(), text[end..].clone())
+    let rest = if tail.starts_with(",") { tail[1..].clone() } else { tail }
+    let lines = head.split("\n")
+    let indent = lines[lines.len() - 1].clone()
+    if indent.trim().is_empty() && rest.starts_with("\n") { return "${head[..head.len() - indent.len()]}${rest[1..]}" }
+    if rest.trim_start().starts_with("]") && head.trim_end().ends_with(",") {
+        let kept = head.trim_end()
+        return "${kept[..kept.len() - 1]}$rest"
+    }
+    if rest.starts_with(" ") { "$head${rest[1..]}" } else { "$head$rest" }
+}
+
+/// Files as they were, to put back when an edit doesn't work out.
+priv fn restore(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (file, text) in files { std.sys.write_text(std.path.join(dir, file), text)? }
+}
+
+/// What came of an edit to a manifest: what the compiler says now, or why Blood refused it.
+priv enum Tried { Works(Vec<Complaint>), Refused(str) }
+
+/// Locks the packages again and checks. Works only if `m` is no longer missing.
+priv fn try_manifest(dir: str, version: str, m: Missing, locked: bool) -> Tried
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    try {
+        if locked { run_step(blood(dir, version, ["pkg", "lock"]), "blood pkg lock")? }
+        let now = check(dir, version)?
+        let gone = !now.any({ c => Missing.parse(c.fault.message) is .Some(o) && o.name == m.name && o.user == m.user })
+        if gone && !now.any({ c => c.fault.file.is_empty() }) { .Works(now) } else { .Refused("") }
+    } catch {
+        Refusal { why, .. } => .Refused(why)
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+/// Declares packages that the code uses and its manifest doesn't list, which Blood refuses since 0.0.26.
+///
+/// It never approves a new permission. When a package needs one, the manifest is put back, and the line that
+/// works goes to `offers` for a person to decide.
+priv fn declare(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>, mut offers: Vec<Offer>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let left = start
+    for (m, file) in Missing.collect(left) {
+        if is_under(file, copies) { continue }
+        let .Some(manifest) = manifest_above(dir, file)? else { continue }
+        let before = std.sys.Fs.read_text(std.path.join(dir, manifest))?
+        if !before.contains("name: \"${m.user}\"") { continue }
+        let originals: Vec<(str, str)> = [(manifest.clone(), before.clone())]
+        for other in ["package.blood", "workspace.blood", "package.lock"] {
+            let path = std.path.join(dir, other)
+            if other != manifest && std.sys.Fs.exists(path)? { originals.push((other.clone(), std.sys.Fs.read_text(path)?)) }
+        }
+        let locked = originals.any({ f => f.0 == "package.lock" })
+        // Only Blood's own packages have a source that can be written without guessing.
+        if m.external && !originals.any({ f => f.0 == "package.lock" && is_from_blood(f.1, m.name) }) { continue }
+        let source = if m.external { ", source: .Blood" } else { "" }
+        let dep = "Dep { name: \"${m.name}\"$source }"
+        let edited = before.clone()
+        for (name, text) in originals {
+            if name == "package.lock" { continue }
+            let .Some((given, rest)) = without_grant(text, m.name) else { continue }
+            if !given.is_empty() { dep = "Dep { name: \"${m.name}\"$source, $given }" }
+            if name == manifest { edited = rest } else { std.sys.write_text(std.path.join(dir, name), rest)? }
+            break
+        }
+        let .Some(after) = with_dep(edited, m.list(), dep) else { restore(dir, originals)?; continue }
+        std.sys.write_text(std.path.join(dir, manifest), after)?
+        let result = try_manifest(dir, version, m, locked) catch { e => { restore(dir, originals)?; fail e } }
+        match result {
+            .Works(now) => {
+                std.sys.Stdio.eprintln("declared ${m.name} in $manifest")
+                repairs.push(Repair { file: manifest.clone(), line: line_of(after, dep), before: "", after: dep.clone() })
+                left = now.clone()
+            }
+            .Refused(why) => {
+                restore(dir, originals)?
+                let .Some(wanted) = wanted_dep(why, m.name) else { continue }
+                let .Some(asked) = with_dep(before, m.list(), wanted) else { continue }
+                std.sys.write_text(std.path.join(dir, manifest), asked)?
+                let second = try_manifest(dir, version, m, locked) catch { e => { restore(dir, originals)?; fail e } }
+                restore(dir, originals)?
+                if second is .Works(_) { offers.push(Offer { missing: m.clone(), manifest: manifest.clone(), dep: wanted }) }
+            }
+        }
+    }
+    left
+}
+
+priv fn line_of(text: str, part: str) -> u64 {
+    let lines = text.split("\n")
+    (lines.find_index({ l => l.contains(part) }) ?? 0) + 1
+}

@@ -28,6 +28,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 |---|---|
 | `main.blood` | Command line |
 | `upgrade.blood` | `status` and `upgrade`: steps, JSON output, advice |
+| `declare.blood` | Lists packages in `package.blood` that the code uses. Never approves a new permission |
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |
 | `rename.blood` | Applies Blood's own list of renames, and replaces removed syntax |
 | `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |

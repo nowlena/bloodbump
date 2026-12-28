@@ -1,0 +1,65 @@
+namespace bloodbump
+
+const CODE_USE: str = "`decimal.Decimal` belongs to package `decimal`, which package `d`'s `package.blood` does not list in `deps`: declare a `Dep` for `decimal` with its `source`"
+const TEST_USE: str = "`decimal.Decimal` belongs to package `decimal`, which package `d`'s `package.blood` does not list in `deps` or `test_deps`: declare a `Dep` for `decimal` with its `source`"
+const LOCAL_USE: str = "`color.from_srgb_u8` belongs to package `color`, which package `film`'s `package.blood` does not list in `deps` or `test_deps`: add `Dep { name: \"color\" }` (film.color: transfer, sRGB bytes)"
+
+priv fn undeclared(message: str) -> Complaint {
+    Complaint { fault: Fault { code: "undeclared_dep", message: message.clone(), owner: "", file: "a.blood", line: 1 }, text: "" }
+}
+
+test "a missing package is read from the compiler's message" {
+    assert Missing.parse(LOCAL_USE) == .Some(Missing { name: "color", user: "film", external: false, tests: true })
+    assert Missing.parse(CODE_USE) == .Some(Missing { name: "decimal", user: "d", external: true, tests: false })
+    assert Missing.parse("`x` belongs to package `x`, which package `d`'s `package.blood` lists only in `test_deps`: move its `Dep` (with its `source`) to `deps`") == .None
+    assert Missing.parse("expected `u64`, found `str`") == .None
+}
+
+test "a package used by code and tests is declared once, for the code" {
+    let found = Missing.collect([undeclared(TEST_USE), undeclared(CODE_USE), undeclared(LOCAL_USE)])
+    assert found.len() == 2
+    assert !found[0].0.tests && found[1].0.tests
+}
+
+test "a dep is added in the manifest's own style" {
+    let dep = "Dep { name: \"b\" }"
+    assert with_dep("Package {\n    deps: [Dep { name: \"a\" }]\n}", "deps", dep) == .Some("Package {\n    deps: [Dep { name: \"b\" }, Dep { name: \"a\" }]\n}")
+    assert with_dep("Package {\n    deps: []\n}", "deps", dep) == .Some("Package {\n    deps: [Dep { name: \"b\" }]\n}")
+    assert with_dep("Package {\n    deps: [\n        Dep { name: \"a\" },\n    ]\n}", "deps", dep) == .Some("Package {\n    deps: [\n        Dep { name: \"b\" },\n        Dep { name: \"a\" },\n    ]\n}")
+    assert with_dep("Package {\n    deps: [\n        Dep { name: \"a\" }\n    ]\n}", "deps", dep) == .Some("Package {\n    deps: [\n        Dep { name: \"b\" }\n        Dep { name: \"a\" }\n    ]\n}")
+    assert with_dep("Package {\n    name: \"x\"\n    test_deps: []\n}", "deps", dep) == .Some("Package {\n    name: \"x\"\n    deps: [Dep { name: \"b\" }]\n    test_deps: []\n}")
+}
+
+test "only Blood's own packages are taken from Blood" {
+    let lock = "Lock {\n  deps: [\n    LockedDep {\n      name: \"a\"\n      url: \"https://github.com/anomalyco/blood.git\"\n    }\n    LockedDep {\n      name: \"b\"\n      url: \"https://example.com/b.git\"\n    }\n"
+    assert is_from_blood(lock, "a") && !is_from_blood(lock, "b") && !is_from_blood(lock, "c")
+}
+
+test "a place written as `(in file)` is read like any other" {
+    let f = Fault.parse_all("[check] rejected undeclared_dep: $CODE_USE (d.f) (in d.blood:3:1)")
+    assert f.len() == 1 && f[0].file == "d.blood" && f[0].line == 3 && f[0].owner == "d.f"
+}
+
+test "a permission the project already gave moves with the package" {
+    let many = "    grants: [\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"tui\", \"terminal\"], caps: [.Env], allow_ffi: true }\n    ]\n"
+    assert without_grant(many, "terminal") == .Some(("caps: [.Env], allow_ffi: true", "    grants: [\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n    ]\n"))
+    let inline = "grants: [Grant { via: [\"a\", \"b\"], caps: [.Fs] }, Grant { via: [\"a\", \"c\"], caps: [.Net] }]"
+    assert without_grant(inline, "b") == .Some(("caps: [.Fs]", "grants: [Grant { via: [\"a\", \"c\"], caps: [.Net] }]"))
+    assert without_grant(inline, "c") == .Some(("caps: [.Net]", "grants: [Grant { via: [\"a\", \"b\"], caps: [.Fs] }]"))
+    assert without_grant(inline, "a") == .None
+    // Two grants for one package can differ, so neither is chosen.
+    assert without_grant("Grant { via: [\"a\", \"c\"], caps: [.Fs] } Grant { via: [\"b\", \"c\"], caps: [.Net] }", "c") == .None
+}
+
+test "a new permission is offered with the line that works, not granted" {
+    let output = "pkg: `http` exceeds its package.blood edge\n    manifest: Dep { name: \"http\", source: .Blood, caps: [.Net] }\n"
+    let .Some(dep) = wanted_dep(output, "http") else { assert false; return }
+    assert dep == "Dep { name: \"http\", source: .Blood, caps: [.Net] }"
+    assert wanted_dep(output, "tls") == .None
+    let message = "`http.Get` belongs to package `http`, which package `a`'s `package.blood` does not list in `deps`: declare a `Dep` for `http` with its `source`"
+    let .Some(missing) = Missing.parse(message) else { assert false; return }
+    let offer = Offer { missing, manifest: "a/package.blood", dep }
+    let problem = Problem { code: "undeclared_dep", file: "a/x.blood", line: 1, message, advice: "old", detail: "" }
+    assert with_offers([problem.clone()], [offer.clone()])[0].advice.contains("caps: [.Net]")
+    assert with_offers([problem], [])[0].advice == "old"
+}
