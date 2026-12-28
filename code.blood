@@ -1,0 +1,102 @@
+namespace bloodbump
+
+/// `text` with comments and the insides of texts blanked, so every place that is left keeps its position.
+///
+/// Code inside `${...}` stays, and is put between round brackets.
+pub fn only_code(text: str) -> str {
+    let out = Vec.with_capacity<u8>(text.len())
+    copy_code(text, (0, text.len()), mut out)
+    out.into_str_lossy()
+}
+
+priv fn copy_code(text: str, range: (u64, u64), mut out: Vec<u8>) {
+    let (at, end) = range
+    while at < end {
+        if holds(text, at, "//") {
+            while at < end && text.byte(at) != '\n' { out.push(' '); at += 1 }
+            continue
+        }
+        let .Some(stop) = after_text(text, at) else { out.push(text.byte(at)); at += 1; continue }
+        if text.byte(at) == '"' { copy_text(text, (at, stop), mut out) } else { for i in at..stop { out.push(blank(text.byte(i))) } }
+        at = stop
+    }
+}
+
+/// Copies one text, keeping its quotes and the code in it.
+priv fn copy_text(text: str, range: (u64, u64), mut out: Vec<u8>) {
+    let (at, end) = range
+    while at < end {
+        if is_escape(text, at) {
+            for i in at..std.num.min(at + 2, end) { out.push(blank(text.byte(i))) }
+            at += 2
+        }
+        else if holds(text, at, "$${") {
+            let close = std.num.min(after_value(text, at + 2), end)
+            out.push(' ')
+            out.push('(')
+            if close > at + 2 {
+                copy_code(text, (at + 2, close - 1), mut out)
+                out.push(')')
+            }
+            at = close
+        }
+        else {
+            out.push(if text.byte(at) == '"' { '"' } else { blank(text.byte(at)) })
+            at += 1
+        }
+    }
+}
+
+priv fn blank(c: u8) -> u8 { if c == '\n' { c } else { ' ' } }
+
+/// Whether two bytes in a text stand for one character: a backslash with what follows, or a doubled dollar sign.
+priv fn is_escape(text: str, at: u64) -> bool { text.byte(at) == '\\' || (text.byte(at) == '$' && at + 1 < text.len() && text.byte(at + 1) == '$') }
+
+/// Where the text or character that starts at `at` ends, or none when none starts there.
+priv fn after_text(code: str, at: u64) -> Option<u64> {
+    let c = code.byte(at)
+    if c == '\'' {
+        let end = at + if at + 1 < code.len() && code.byte(at + 1) == '\\' { 3 } else { 2 }
+        while end < code.len() && code.byte(end) != '\'' && code.byte(end) != '\n' { end += 1 }
+        return .Some(std.num.min(end + 1, code.len()))
+    }
+    // Raw text ends at a quote with as many `#` as it began with. A name such as `r#test` has no quote.
+    if c == 'r' && (at == 0 || !is_word(code.byte(at - 1))) {
+        let start = at + 1
+        while start < code.len() && code.byte(start) == '#' { start += 1 }
+        if start >= code.len() || code.byte(start) != '"' { return .None }
+        let close = "\"${code[at + 1..start]}"
+        let end = std.text.find_from(code, close, start + 1) catch { std.NotFound => return .Some(code.len()) }
+        return .Some(end + close.len())
+    }
+    if c != '"' { return .None }
+    let quote = if holds(code, at, "\"\"\"") { "\"\"\"" } else { "\"" }
+    let end = at + quote.len()
+    while end < code.len() && !holds(code, end, quote) {
+        if is_escape(code, end) { end += 2 }
+        else if holds(code, end, "$${") { end = after_value(code, end + 2) }
+        else { end += 1 }
+    }
+    .Some(std.num.min(end + quote.len(), code.len()))
+}
+
+/// Where the code inside `${...}` in a text ends.
+priv fn after_value(code: str, start: u64) -> u64 {
+    let at = start
+    let depth: u64 = 1
+    while at < code.len() {
+        if after_text(code, at) is .Some(end) { at = end; continue }
+        if code.byte(at) == '{' { depth += 1 }
+        if code.byte(at) == '}' { depth -= 1 }
+        at += 1
+        if depth == 0 { return at }
+    }
+    at
+}
+
+/// Whether `word` is at byte `at` of `text`. Slicing there would stop the program inside a character such as `é`.
+priv fn holds(text: str, at: u64, word: str) -> bool {
+    if at + word.len() > text.len() { return false }
+    for i in 0..word.len() { if text.byte(at + i) != word.byte(i) { return false } }
+    true
+}

@@ -32,6 +32,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `bounds.blood` | Adds the bound `std.Storable` to generic code, and to its callers |
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |
 | `rename.blood` | Applies Blood's own list of renames, and replaces removed syntax |
+| `code.blood` | Reads Blood code without its comments and texts. Every search in code goes through it |
 | `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |
 | `fault.blood` | Reads the compiler's diagnostics |
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |

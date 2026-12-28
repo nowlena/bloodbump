@@ -1,0 +1,23 @@
+namespace bloodbump
+
+test "a comment is cut off, but not a web address in text" {
+    assert only_code("a() // b") == "a()     "
+    assert only_code("a(\"https://x.y\")") == "a(\"           \")"
+}
+
+test "characters of several bytes are read past" {
+    assert only_code("a(\"é\") // ü") == "a(\"  \")      "
+}
+
+test "code keeps its place when comments and texts are blanked" {
+    assert only_code("a(\"b { c\", '{') // d {") == "a(\"     \",    )       "
+    assert only_code("x\"$${f(y)} z\"") == "x\" (f(y))  \""
+    // A doubled dollar sign is a plain one, so no code follows it.
+    assert only_code("\"$$$${ \" + { a }") == "\"    \" + { a }"
+    assert only_code("r#\"a \" {\"# b") == "           b"
+    // Raw text and text in three quotes can hold quotes of their own.
+    assert only_code("r\"{\" + r##\"a \"# {\"## + a") == "     +               + a"
+    assert only_code("\"\"\"a \"{\" $${b} c\"\"\" {") == "\"\"\"  \" \"  (b)  \"\"\" {"
+    assert only_code("var\"a\" r#test") == "var\" \" r#test"
+    for text in ["r##\"a\"#", "\"\"\"a\"\"", "r", "\"open", "'", "\"$${", "\"\\", "a // b", "é \"é\" é"] { assert only_code(text).len() == text.len() }
+}

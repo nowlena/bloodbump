@@ -55,3 +55,9 @@ test "Blood's note about the name on the refused line is found" {
     assert found is .Some(n) && n.symbol == "walk.Options.new"
     assert Note.for_problem("  --> a.blood:3:9\n3 | let o = my.walk.Options2()", notes).is_none()
 }
+
+test "names in comments and texts are left alone" {
+    let rule = Rename { from: "bitmap.Dense", to: "std.BitSet" }
+    assert rule.apply("bitmap.Dense.new() // bitmap.Dense") == "std.BitSet.new() // bitmap.Dense"
+    assert rule.apply("\"bitmap.Dense $${bitmap.Dense.name()}\"") == "\"bitmap.Dense $${std.BitSet.name()}\""
+}

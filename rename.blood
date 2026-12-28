@@ -44,11 +44,14 @@ pub fn rename_for(name: str, rules: Vec<Rename>) -> Option<Rename> {
 }
 
 /// `text` with every whole use of `r.from` replaced. `my.ui.x` and `ui.xy` are not uses of `ui.x`.
+///
+/// Names in comments and texts stay, as `blood rewrite` leaves them too.
 pub fn Rename.apply(r: Rename, text: str) -> str {
+    let code = only_code(text)
     let out = ""
     let at: u64 = 0
     loop {
-        let found = std.text.find_from(text, r.from, at) catch { std.NotFound => break }
+        let found = std.text.find_from(code, r.from, at) catch { std.NotFound => break }
         let end = found + r.from.len()
         let starts = found == 0 || !(is_word(text.byte(found - 1)) || text.byte(found - 1) == '.')
         let whole = starts && (end >= text.len() || !is_word(text.byte(end)))
