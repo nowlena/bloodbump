@@ -333,7 +333,8 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     std.sys.Stdio.eprintln("checking on $to")
     let left = check(dir, to)?
     let offers: Vec<Offer> = []
-    if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
+    let limited = false
+    if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers, mut limited)? }
     let rules = if left.is_empty() { "" } else { release_rules("0.0.0", to)? }
     let result = Upgrade {
         status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules)), repairs, rewritten,
@@ -357,7 +358,9 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     let keep = if from == to { "" } else { "${reminder(result, to)}$others" }
     if result.problems.len() > 0 {
         result.status = "needs_edits"
-        result.next = "Fix each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`.$keep"
+        // The limit keeps one run short. What it didn't get to may need no edit by hand.
+        let first = if limited { "Before you edit anything, $again: it stopped at its limit for one run and may fix more. Then fix" } else { "Fix" }
+        result.next = "$first each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`.$keep"
         return result
     }
     if !run_tests {
@@ -546,7 +549,7 @@ priv fn explain_missing(message: str) -> str {
 }
 
 /// Tries small edits one at a time and keeps only those after which the compiler accepts that place.
-priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>, mut offers: Vec<Offer>) -> Vec<Complaint>
+priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>, mut offers: Vec<Offer>, mut limited: bool) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let copies = copied_packages(dir)?
     let left = rename(dir, version, start, copies, mut repairs)?
@@ -592,6 +595,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
         }
         if solved { at = 0 } else { std.sys.write_text(path, original)? }
     }
+    limited = at < left.len()
     left
 }
 
