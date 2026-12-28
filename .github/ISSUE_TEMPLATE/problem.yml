@@ -1,0 +1,34 @@
+name: Bloodbump got something wrong
+description: A wrong edit, advice that didn't help, a stop that makes no sense, or a crash
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Use a small example with made-up names, and leave out private code, paths and keys.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What Bloodbump did or said, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Smallest code that shows it
+      render: text
+  - type: textarea
+    id: fix
+    attributes:
+      label: What fixed it
+      description: The edit that worked, if you found one. This is what helps most.
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions and system
+      description: From `bloodbump --version` and the result of the upgrade.
+      placeholder: |
+        bloodbump 0.1.0, Linux x86-64
+        from 0.0.24 to 0.0.26
+        status needs_edits, code unbound_name
+    validations:
+      required: true

@@ -15,6 +15,7 @@ test "llms.txt has every status and step" {
     let text = llms_text(releases())
     for s in statuses() { assert text.contains("`${s.name}`") }
     for s in steps() { assert text.contains(s) }
+    for s in report_steps() { assert text.contains(s) }
 }
 
 test "only the characters that changed are marked" {

@@ -94,6 +94,26 @@ that moves the project, along with `release`.
 `bloodbump status --json` prints `pinned`, `latest`, `current` and `next`. It exits with 0 when the
 project is current, 1 when a newer version exists and 2 when it can't tell.
 
+### When Bloodbump gets it wrong
+
+Agents should follow these steps exactly. People can use the
+[form](https://github.com/nowlena/bloodbump/issues/new?template=problem.yml).
+
+1. Report it only if Bloodbump made a wrong edit, gave advice that was wrong or not enough, stopped for a
+   reason that isn't true, or crashed. Don't report a problem that its advice solved, or a mistake in the
+   project's own code.
+2. Look for the same report first:
+   `gh issue list --repo nowlena/bloodbump --state all --search "words from the message"`. If there is one,
+   offer to add your example to it as a comment.
+3. Write one report for each problem, in a file outside the project, with these headings: What happened,
+   Smallest code that shows it, What fixed it, Versions and system. Under the last, give
+   `bloodbump --version`, `from`, `to`, `status`, the problem's `code` and the system.
+4. Reports are public. Write a small example with made-up names instead of copying the project's code. Leave
+   out the project's name, file paths, addresses, keys and anything about the person.
+5. Show the person the exact title and text, and ask whether to post it. Post only after they say yes:
+   `gh issue create --repo nowlena/bloodbump --title "TITLE" --body-file FILE`.
+6. If `gh` is missing or not signed in, give them the text and the form's address above.
+
 ## What an upgrade does
 
 It goes straight from the project's version to the newest one, however many releases are between. One run
