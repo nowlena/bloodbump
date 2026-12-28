@@ -28,3 +28,12 @@ test "replacing a line leaves every other line alone" {
     assert with_line("a\nb\nc\n", 2, "B") == "a\nB\nc\n"
     assert with_line("a\nb", 9, "B") == "a\nb"
 }
+
+test "characters of several bytes are never cut in half" {
+    let line = "    out.push(\"é → ü\", move p.mesh) // naïve"
+    for column in 0..line.len() + 3 {
+        let _ = clone_candidates(line, column)
+        let _ = without_copy(line, line, 1, column)
+    }
+    assert clone_candidates(line, 0).any({ t => t.contains("p.mesh.clone()") })
+}

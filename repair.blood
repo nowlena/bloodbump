@@ -43,8 +43,8 @@ priv fn starts_path(line: str, i: u64) -> bool {
 /// Adds `.clone()` after the path that begins at `start`, dropping a `move` before it.
 priv fn clone_at(line: str, start: u64) -> Option<str> {
     let from = start
-    if line[from..].starts_with("..") { from += 2 }
-    if line[from..].starts_with("move ") { from += 5 }
+    if holds(line, from, "..") { from += 2 }
+    if holds(line, from, "move ") { from += 5 }
     if from >= line.len() || !starts_path(line, from) { return .None }
     let end = path_end(line, from)
     let path = line[from..end].clone()
