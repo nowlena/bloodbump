@@ -16,8 +16,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: ./.github/actions/blood
-      - run: |
+      # Most runs end here, before anything is installed.
+      - id: release
+        run: |
+          pinned=$(sed -n 's/^ *toolchain: "\([0-9.]*\)".*/\1/p' package.blood)
+          latest=$(curl -fsS --proto =https --max-time 30 https://anoma.ly/release/blood/cli/stable.json | jq -er .release.version)
+          echo "pinned $pinned, newest $latest"
+          if [ "$pinned" != "$latest" ]; then echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.release.outputs.new == 'true'
+        uses: ./.github/actions/blood
+      - if: steps.release.outputs.new == 'true'
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           scripts/stay-current.sh

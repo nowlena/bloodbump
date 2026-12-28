@@ -21,7 +21,7 @@ pub struct Repair { pub file: str, pub line: u64, pub before: str, pub after: st
 /// What an upgrade did and what is left. `next` always says what to do now.
 @derive(std.Json, Eq, Show)
 pub struct Upgrade {
-    /// `passes`, `needs_edits`, `tests_failed`, `failed_before` or `refused`.
+    /// `passes`, `needs_edits`, `tests_failed`, `tests_not_run`, `failed_before` or `refused`.
     pub status: str
     pub from: str
     pub to: str
@@ -158,6 +158,7 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
         if !choices.allow_dirty { require_clean(dir)? }
         install(from)?
         install(to)?
+        fetch(dir, from)?
         std.sys.Stdio.eprintln("checking on $from")
         let before = check(dir, from)?
         if before.len() > 0 {
@@ -167,7 +168,10 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
             }
         }
     }
-    else { install(to)? }
+    else {
+        install(to)?
+        fetch(dir, to)?
+    }
     finish(dir, from, to, choices.run_tests) catch {
         Refusal { why, .. } => fail Refusal { why, changed: true }
         e => fail e
@@ -203,6 +207,11 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     std.sys.Stdio.eprintln("testing on $to")
     let tested = std.sys.Process.run_status(blood(dir, to, ["test"]))?
     if tested.status is .Code(0) { result.tests = "passed"; return result }
+    if needs_clang("${tested.stdout}\n${tested.stderr}") {
+        result.status = "tests_not_run"
+        result.next = "The code passes `blood check` on $to, but its tests could not run because Clang is missing or too old. This is a problem with the machine, not the code. Install Clang 16 or newer, such as with `sudo apt install clang lld`, then run the same command again."
+        return result
+    }
     result.status = "tests_failed"
     result.tests = "failed"
     result.test_output = tail("${tested.stdout}\n${tested.stderr}", 60)
@@ -211,6 +220,9 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
 }
 
 priv fn notes(version: str) -> str { "~/.blood/toolchains/v$version/share/migrations/UPGRADE.md" }
+
+/// Whether `blood test` stopped because it had no usable Clang, before running anything.
+pub fn needs_clang(output: str) -> bool { output.contains("Blood requires Clang") }
 
 /// An upgrade edits files in place, so the way back is Git.
 priv fn require_clean(dir: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
@@ -244,6 +256,12 @@ priv fn install(version: str) needs { std.sys.Process } fails { std.sys.IoError,
     if !(again.status is .Code(0)) || !again.stdout.contains("blood $version") {
         fail Refusal { why: "Blood $version could not be installed. Check that the version exists." }
     }
+}
+
+/// Downloads the packages `package.lock` names, which a new checkout doesn't have yet.
+priv fn fetch(dir: str, version: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Refusal } {
+    if !std.sys.Fs.exists(std.path.join(dir, "package.lock"))? { return }
+    run_step(blood(dir, version, ["pkg", "fetch"]), "blood pkg fetch")?
 }
 
 priv fn run_step(cmd: std.sys.Command, name: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {

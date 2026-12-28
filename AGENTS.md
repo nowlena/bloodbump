@@ -8,6 +8,8 @@ Blood is newer than most models' training data, so look things up rather than gu
 - `blood guide` for syntax, `blood guide std` for the standard library, `blood guide list` for all topics.
 - `blood show NAME` for a definition's source, `blood map --sig 'std.sys.*'` for signatures.
 
+In a new checkout, run `blood pkg fetch` once to download packages.
+
 After every edit, run all of these. They must pass with no lint findings:
 
 ```sh

@@ -60,6 +60,11 @@ test "repairs never leave the project" {
     for bad in ["", "/etc/x.blood", "../x.blood", "a/../../x.blood", ".blood/deps/x.blood"] { assert !is_inside(bad) }
 }
 
+test "a missing Clang is not mistaken for failing tests" {
+    assert needs_clang("hint: `clang` was not found. Blood requires Clang 16+: install via `sudo apt install clang lld`")
+    assert !needs_clang("listed=0 picked=2 executed=2 passed=1 failed=1 skipped=0 refused=0")
+}
+
 test "a stopped upgrade says whether files changed" {
     assert Upgrade.stopped(Refusal { why: "No." }, "0.0.24", "0.0.25").next == "No. Nothing was changed."
     assert Upgrade.stopped(Refusal { why: "No.", changed: true }, "0.0.24", "0.0.25").next.contains("git status")
