@@ -239,7 +239,10 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     let rewritten: u64 = 0
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
-        run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?
+        run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update") catch {
+            Refusal { why, .. } => fail Refusal { why: explain_deleted(why, to) ?? why }
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
         let before = sources(dir)?
         // It changes nothing when the new version can't read one of the files. The check then says which.
         run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite") catch {
@@ -374,6 +377,13 @@ priv fn fetch(dir: str, version: str) needs { std.sys.Fs, std.sys.Process } fail
 priv fn run_step(cmd: std.sys.Command, name: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
     let answer = std.sys.Process.run_status(cmd)?
     if !(answer.status is .Code(0)) { fail step_failed(name, answer) }
+}
+
+/// What to do when a release no longer has one of Blood's packages, or none when `why` is about something else.
+pub fn explain_deleted(why: str, to: str) -> Option<str> {
+    let said = std.text.split_once(why, "official package '") catch { std.NotFound => return .None }
+    let name = std.text.split_once(said.after, "' not found in workspace.blood") catch { std.NotFound => return .None }
+    .Some("Blood $to no longer has the package `${name.before}`. Search ${notes(to)} and the `.blood` files beside it for what replaces it. Then remove it from `deps` in each package.blood that lists it, change the code that uses it, and run this again.")
 }
 
 priv fn step_failed(name: str, answer: std.sys.Output) -> Refusal {

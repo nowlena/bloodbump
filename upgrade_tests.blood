@@ -146,3 +146,9 @@ test "a program that lost its root gets the same advice however Blood words it" 
     let elsewhere = Fault { owner: "a.helper", ..fault("service_wiring", "this call needs `a.Gpu`, which the enclosing definition does not hold") }
     assert !advice(elsewhere).contains("new package")
 }
+
+test "a package that Blood deleted is named, with what to do" {
+    let said = "`blood pkg update` failed: pkg: official package 'ui.inbox' not found in workspace.blood of fetched repository"
+    assert explain_deleted(said, "0.0.26") is .Some(text) && text.contains("no longer has the package `ui.inbox`")
+    assert explain_deleted("`blood pkg update` failed: no network", "0.0.26").is_none()
+}
