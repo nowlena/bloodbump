@@ -108,8 +108,9 @@ project is current, 1 when a newer version exists and 2 when it can't tell.
 6. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
    replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
    and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the
-   compiler refuses a borrowed value, it tries adding `.clone()` at the places the compiler names. The
-   compiler judges each edit, and one that it refuses is undone.
+   compiler refuses a borrowed value, it tries adding `.clone()` at the places the compiler names. Where it
+   refuses `mut` in generic code, it adds the bound `std.Storable` there and in every caller that then needs
+   it. The compiler judges each edit, and one that it refuses is undone.
 
    It never approves a permission. A package keeps the ones your project already grants it. If it needs a
    new one, the exact line to add is in that problem's `advice`, for you to decide.

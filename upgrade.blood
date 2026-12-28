@@ -434,6 +434,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     let declared = repairs.len()
     left = declare(dir, version, move left, copies, mut repairs, mut offers)?
     if repairs.len() > declared { left = rename(dir, version, left, copies, mut repairs)? }
+    left = require_owned(dir, version, move left, copies, mut repairs)?
     let spent: u64 = 0
     let tries: u64 = 0
     let at: u64 = 0
@@ -630,7 +631,7 @@ pub fn advice(f: Fault) -> str {
         return "If this is in `main`: since 0.0.26 a package that another package depends on can't also be a program. Move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too."
     }
     if code == "cannot_mutate_immutable_borrow" {
-        return "If this is in a function or `impl` with a type parameter, such as `fn f<T: Trait>`, 0.0.26 refuses `mut` on values it accepted before, even ones already marked `mut`. No edit we tried gets around it, so if it blocks you, stay on the old version until a later release. In other code, follow the message."
+        return "If this is in a function or `impl` with a type parameter, 0.0.26 refuses `mut` because the value might be borrowed. Add the bound `std.Storable` to that parameter, as in `<T: Trait + std.Storable>`, and to its callers when Blood asks. Write a call such as `T.make()` as `Trait.make<T>()` once `T` has two bounds. In other code, follow the message."
     }
     // The same code covers many unrelated refusals, so say this only when a permission is what is missing.
     if code == "service_wiring" && message.contains("was not granted") { return "Give the package the permission named in `message`, in its `Dep` in package.blood, or stop using it." }

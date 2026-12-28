@@ -119,7 +119,7 @@ test "advice follows the message when one code covers unrelated problems" {
     assert !advice(fault("service_wiring", "this call needs `std.os.Libc`")).contains("permission")
     assert advice(fault("undeclared_dep", "m")).contains("source: .Blood")
     assert advice(fault("service_wiring", "`std.sys.Host` is the whole machine, and only a program root grants it: `a.main` becomes one")).contains("new package")
-    assert advice(fault("cannot_mutate_immutable_borrow", "m")).contains("type parameter")
+    assert advice(fault("cannot_mutate_immutable_borrow", "m")).contains("std.Storable")
 }
 
 test "lines that a rewrite changed are counted, not lines that moved" {

@@ -1,0 +1,189 @@
+namespace bloodbump
+
+/// How far a new bound may spread through callers before it is given up.
+const BOUND_STEPS: u64 = 24
+
+/// How many type parameters to try before leaving the rest to a person.
+const BOUND_TRIES: u64 = 16
+
+/// A line of a file with its type parameters, such as `T: Clone` in `fn f<T: Clone>(x: T)`.
+@derive(Eq, Show)
+pub struct Signature {
+    /// Counted from 1.
+    pub line: u64
+    /// Where the list between `<` and `>` starts and ends.
+    pub from: u64
+    pub to: u64
+    pub params: Vec<str>
+}
+
+/// Reads the type parameters after a function's name or after `impl`.
+pub fn Signature.parse(text: str, line: u64) -> Option<Signature> {
+    let body = text.trim_start()
+    let from = text.len() - body.len()
+    if body.starts_with("impl<") { from += 5 }
+    else {
+        let starts: Vec<str> = ["fn ", "pub fn ", "priv fn "]
+        let .Some(kind) = starts.find({ k => body.starts_with(k) }) else { return .None }
+        from += kind.len()
+        while from < text.len() && text.byte(from) != '<' {
+            if text.byte(from) == '(' { return .None }
+            from += 1
+        }
+        from += 1
+    }
+    let depth: u64 = 1
+    let params: Vec<str> = []
+    let start = from
+    for at in from..text.len() {
+        let c = text.byte(at)
+        // The arrow in a function type is not a closing bracket.
+        if c == '<' || c == '(' || c == '[' { depth += 1 }
+        else if c == '>' && at > 0 && text.byte(at - 1) == '-' { continue }
+        else if c == '>' || c == ')' || c == ']' { depth -= 1 }
+        if depth == 0 || (depth == 1 && c == ',') { params.push(text[start..at].clone().trim()); start = at + 1 }
+        if depth == 0 { return .Some(Signature { line, from, to: at, params }) }
+    }
+    .None
+}
+
+/// `text` with `std.Storable` required of type parameter `name`, or none when it already is.
+pub fn Signature.with_storable(s: Signature, text: str, name: str) -> Option<str> {
+    let out: Vec<str> = []
+    let changed = false
+    for p in s.params {
+        let known = p == name || p.starts_with("$name:")
+        if !known || p.contains("std.Storable") { out.push(p.clone()); continue }
+        out.push(if p == name { "$name: std.Storable" } else { "$p + std.Storable" })
+        changed = true
+    }
+    if changed { .Some("${text[..s.from]}${std.text.join(out, ", ")}${text[s.to..]}") } else { .None }
+}
+
+/// The function that holds line `number`, then the `impl` around it.
+pub fn signatures_around(text: str, number: u64) -> Vec<Signature> {
+    let lines = text.split("\n")
+    let found: Vec<Signature> = []
+    let at = std.num.min(number, lines.len())
+    let in_method = false
+    while at > 0 {
+        let line = lines[at - 1].clone()
+        let body = line.trim_start()
+        let is_fn = body.starts_with("fn ") || body.starts_with("pub fn ") || body.starts_with("priv fn ")
+        if is_fn && !in_method {
+            if Signature.parse(line, at) is .Some(s) { found.push(s.clone()) }
+            if body.len() == line.len() { return found }
+            in_method = true
+        }
+        if line.starts_with("impl") {
+            if Signature.parse(line, at) is .Some(s) { found.push(s.clone()) }
+            return found
+        }
+        at -= 1
+    }
+    found
+}
+
+/// The type in `no impl of `std.Storable` for `T``.
+pub fn lacks_storable(f: Fault) -> Option<str> {
+    let parts = f.message.split("`")
+    if f.code == "trait_impl" && parts.len() > 3 && parts[0] == "no impl of " && parts[1] == "std.Storable" { .Some(parts[3].clone()) } else { .None }
+}
+
+/// The call that needs its trait named, and how the compiler says to write it: `T.blank(` and `Quick.blank<T>(`.
+pub fn unclear_call(f: Fault) -> Option<(str, str)> {
+    if f.code != "type_argument" || !f.message.contains("cannot pick a trait") { return .None }
+    let wrong = std.text.split_once(f.message, "so `") catch { std.NotFound => return .None }
+    let right = std.text.split_once(f.message, "for example `") catch { std.NotFound => return .None }
+    let before = std.text.split_once(wrong.after, "(") catch { std.NotFound => return .None }
+    let after = std.text.split_once(right.after, "(") catch { std.NotFound => return .None }
+    .Some(("${before.before}(", "${after.before}("))
+}
+
+/// Files that a chain of edits changed, as they were.
+struct Undo { files: Vec<(str, str)> }
+
+/// Saves `text` as `file`, and remembers what was there the first time.
+priv fn Undo.write(mut u: Undo, dir: str, file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = std.path.join(dir, file)
+    if !u.files.any({ f => f.0 == file }) { u.files.push((file.clone(), std.sys.Fs.read_text(path)?)) }
+    std.sys.write_text(path, text)?
+}
+
+/// Requires `std.Storable` where 0.0.26 refuses `mut` on a generic value because the value might be borrowed.
+///
+/// Callers then need the bound too, so each change is followed until the compiler has nothing new to say.
+/// If that never happens, every file is put back.
+priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let left = start
+    let at: u64 = 0
+    let tries: u64 = 0
+    while at < left.len() && tries < BOUND_TRIES {
+        let target = left[at].fault.clone()
+        at += 1
+        // Code can lack the bound without using `mut`, because something it calls now asks for it.
+        let asked = lacks_storable(target)
+        if (target.code != "cannot_mutate_immutable_borrow" && asked.is_none()) || !is_inside(target.file) || is_under(target.file, copies) { continue }
+        let text = std.sys.Fs.read_text(std.path.join(dir, target.file))?
+        let solved = false
+        for s in signatures_around(text, target.line) {
+            for p in s.params {
+                if solved { break }
+                let name = p.split(":")[0].trim()
+                if asked is .Some(only) && only != name { continue }
+                let line = text.split("\n")[s.line - 1].clone()
+                let .Some(edited) = s.with_storable(line, name) else { continue }
+                tries += 1
+                let undo = Undo { files: [] }
+                undo.write(dir, target.file, with_line(text, s.line, edited))?
+                let now = spread(dir, version, target, left, copies, mut undo) catch {
+                    e => { restore(dir, undo.files)?; fail e }
+                }
+                if now is .Some(after) {
+                    for (file, before) in undo.files { repairs.append_move(changed_lines(file, before, std.sys.Fs.read_text(std.path.join(dir, file))?)) }
+                    std.sys.Stdio.eprintln("required owned values for $name in ${target.file}:${s.line}")
+                    left = after.clone()
+                    solved = true
+                }
+                else { restore(dir, undo.files)? }
+            }
+        }
+        if solved { at = 0 }
+    }
+    left
+}
+
+/// Follows a new bound through its callers. Answers with what is left, or none when it doesn't work out.
+priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, copies: Vec<str>, mut undo: Undo) -> Option<Vec<Complaint>>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
+    for _step in 0..BOUND_STEPS {
+        let now = check(dir, version)?
+        let moved = false
+        for c in now {
+            let f = c.fault.clone()
+            if f.code == target.code || before.any({ b => b.fault == f }) { continue }
+            if !is_inside(f.file) || is_under(f.file, copies) { return .None }
+            let text = std.sys.Fs.read_text(std.path.join(dir, f.file))?
+            let line = text.split("\n").get(f.line - std.num.min(f.line, 1)) ?? ""
+            if unclear_call(f) is .Some((wrong, right)) {
+                if !line.contains(wrong) { continue }
+                undo.write(dir, f.file, with_line(text, f.line, line.replace(wrong, right)))?
+                moved = true
+            }
+            else if lacks_storable(f) is .Some(name) {
+                for s in signatures_around(text, f.line) {
+                    let whole = text.split("\n")[s.line - 1].clone()
+                    if s.with_storable(whole, name) is .Some(edited) { undo.write(dir, f.file, with_line(text, s.line, edited))?; moved = true; break }
+                }
+            }
+            else { return .None }
+        }
+        if moved { continue }
+        let same = now.any({ c => c.fault == target })
+        // The same refusal elsewhere was hidden until now, and gets its own turn.
+        let fresh = now.any({ c => c.fault.code != target.code && !before.any({ b => b.fault == c.fault }) })
+        return if same || fresh { .None } else { .Some(now) }
+    }
+    .None
+}

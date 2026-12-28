@@ -1,0 +1,33 @@
+namespace bloodbump
+
+test "type parameters are read past brackets and arrows" {
+    let line = "pub fn Workflow.fork<T, S: std.Json + std.Clone, F: |mut S| -> Vec<T>>(w: Workflow<T>) {"
+    let .Some(s) = Signature.parse(line, 3) else { assert false; return }
+    assert s.params == ["T", "S: std.Json + std.Clone", "F: |mut S| -> Vec<T>"]
+    assert s.with_storable(line, "S") is .Some(now) && now.contains("S: std.Json + std.Clone + std.Storable, F")
+    assert s.with_storable(line, "T") is .Some(bare) && bare.contains("<T: std.Storable, S")
+    assert s.with_storable(line, "X").is_none()
+    assert Signature.parse("fn plain(x: Vec<u8>) {", 1).is_none()
+}
+
+test "a bound that is already there is not added again" {
+    let line = "fn f<T: std.Storable>(x: T) {"
+    let .Some(s) = Signature.parse(line, 1) else { assert false; return }
+    assert s.with_storable(line, "T").is_none()
+}
+
+test "a method is followed by the impl around it" {
+    let text = "fn before<A>() {\n}\nimpl<T: Quick> Quick for Option<T> {\n    fn fill<B>(mut x: Self) {\n        go()\n    }\n}\nfn after<C>() {\n    go()\n}"
+    let around = signatures_around(text, 5)
+    assert around.len() == 2 && around[0].params == ["B"] && around[1].params == ["T: Quick"]
+    let alone = signatures_around(text, 9)
+    assert alone.len() == 1 && alone[0].params == ["C"]
+}
+
+test "the follow-up messages say what to change" {
+    let bound = Fault { code: "trait_impl", message: "no impl of `std.Storable` for `B` (a.f)", owner: "", file: "a.blood", line: 1 }
+    assert lacks_storable(bound) == .Some("B")
+    let call = Fault { code: "type_argument", message: "type parameter `T` has multiple bounds (`Quick`, `std.Storable`), so `T.fill(...)` cannot pick a trait: qualify the call with the trait name (for example `Quick.fill<T>(...)`)", owner: "", file: "a.blood", line: 1 }
+    assert unclear_call(call) == .Some(("T.fill(", "Quick.fill<T>("))
+    assert lacks_storable(call).is_none() && unclear_call(bound).is_none()
+}
