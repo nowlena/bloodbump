@@ -99,7 +99,8 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
 
 `pins` lists tracked files anywhere in the repository that still name the old version, its commit or a
 checksum of its downloads: scripts and settings first, then Blood code, then prose. It is filled by the run
-that moves the project, along with `release`.
+that moves the project, along with `release`. Other Blood projects in the repository are left out of `pins`. `next`
+names them, because each needs a run of its own.
 
 `bloodbump status --json` prints `pinned`, `latest`, `current` and `next`. It exits with 0 when the
 project is current, 1 when a newer version exists and 2 when it can't tell.
@@ -131,8 +132,8 @@ covers what all of them changed.
 
 1. Finds the version the project works on: `--from`, then `toolchain` in its manifest, then the version its
    scripts and CI files name. Step 3 checks that it is right.
-2. Stops if there are uncommitted changes to tracked files, or new `.blood` files. `--allow-dirty` skips this.
-   It also stops in a member of a workspace, and says where to run instead.
+2. Stops if the project's folder has uncommitted changes to tracked files, or new `.blood` files.
+   `--allow-dirty` skips this. It also stops in a member of a workspace, and says where to run instead.
 3. Installs both Blood versions and the project's locked packages if needed, and checks that the project
    passes on the old version.
 4. Stops with `needs_packages` if the project keeps Git-ignored copies of Blood's packages. It says which new

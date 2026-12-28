@@ -48,17 +48,30 @@ priv fn git(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } f
 
 /// Every Blood file, manifest and lock file of the project with its text.
 ///
-/// Files that Git ignores are left out.
+/// Files that Git ignores are left out, and so are other projects in folders below: checking this one says
+/// nothing about them, so an edit there would never be judged.
 priv fn project_files(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let listed = git(dir, ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.blood", "*package.lock"])? ?? files_without_git(dir)?
+    let path = std.path.join(dir, "workspace.blood")
+    let workspace: Option<str> = try std.sys.Fs.read_text(path)
     let found: Vec<(str, str)> = []
-    for file in listed.lines() {
-        if file.starts_with(".blood/") || file.contains("/.blood/") { continue }
+    for file in own_files(listed.lines(), workspace ?? "") {
         // A deleted file is still listed, and a file that isn't text is reported by the compiler.
         let text = std.sys.Fs.read_text(std.path.join(dir, file)) catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
         found.push((file.clone(), text))
     }
     found
+}
+
+/// `files` without caches and without those of packages below that `workspace` doesn't list as members.
+pub fn own_files(files: Vec<str>, workspace: str) -> Vec<str> {
+    let others: Vec<str> = []
+    for f in files {
+        if !is_manifest(f) || !f.contains("/") { continue }
+        let folder = f[..f.len() - base_name(f).len() - 1].clone()
+        if !is_member(workspace, folder) { others.push(folder) }
+    }
+    files.filter({ f => !f.starts_with(".blood/") && !f.contains("/.blood/") && !is_under(f, others) })
 }
 
 priv fn files_without_git(dir: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {

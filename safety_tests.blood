@@ -26,3 +26,25 @@ test "a workspace's members are found the way Blood lists them" {
     for folder in ["other", "pkg/a/b", "app/a", "library", "0.0.25"] { assert !is_member(text, folder) }
     assert !is_member("Workspace {}", "app")
 }
+
+priv fn first_line(file: str, text: str) -> Pin { Pin { file: file.clone(), line: 1, text: text.clone() } }
+
+test "places in other projects are not this project's to change" {
+    let pins: Vec<Pin> = [
+        first_line("one/package.blood", "toolchain: \"0.0.25\""), first_line("two/package.blood", "toolchain: \"0.0.25\""),
+        first_line("two/Dockerfile", "blood 0.0.25"), first_line(".github/workflows/ci.yml", "blood 0.0.25"),
+    ]
+    assert split_off(mut pins, "one/", "") == ["two"]
+    assert [p.file.clone() for p in pins] == ["one/package.blood", ".github/workflows/ci.yml"]
+    // A member of the project's own workspace moves with it.
+    let whole: Vec<Pin> = [first_line("a/package.blood", "toolchain: \"0.0.25\""), first_line("b/package.blood", "toolchain: \"0.0.25\"")]
+    assert split_off(mut whole, "", "members: [\"a\"]") == ["b"]
+    assert whole.len() == 1
+    assert about_others(["two"], "0.0.25").contains("`two`") && about_others([], "0.0.25").is_empty()
+}
+
+test "a project below that is not a member keeps its files to itself" {
+    let files: Vec<str> = ["a.blood", "package.blood", "lib/b.blood", "site/package.blood", "site/c.blood", ".blood/d.blood"]
+    assert own_files(files, "") == ["a.blood", "package.blood", "lib/b.blood"]
+    assert own_files(files, "members: [\"./site\"]").len() == 5
+}

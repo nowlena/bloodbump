@@ -234,15 +234,30 @@ priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
 ///
 /// Only the project's script knows how it makes them, and other people's scripts are never run.
 priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade
-    needs { std.sys.Process } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let tags = releases()?
     let old = marks(tags, from)?
     let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
+    let pins = stale_pins(version_lines(dir, old)?, from, old)
+    let others = other_projects(dir, mut pins)?
     Upgrade {
         status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
-        pins: stale_pins(version_lines(dir, old)?, from, old), release: target(tags, to)?,
-        next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.",
+        pins, release: target(tags, to)?,
+        next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.${about_others(others, from)}",
     }
+}
+
+/// Takes places of other Blood projects in the same repository out of `pins`, and gives their folders.
+priv fn other_projects(dir: str, mut pins: Vec<Pin>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let own = (git(dir, ["rev-parse", "--show-prefix"])? ?? "").trim()
+    let path = std.path.join(dir, "workspace.blood")
+    split_off(mut pins, own, if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" })
+}
+
+/// What to say about them.
+pub fn about_others(folders: Vec<str>, from: str) -> str {
+    if folders.is_empty() { return "" }
+    " This repository also holds other Blood projects that pin $from: ${shortened(["`$f`" for f in folders], 12)}. Don't change their version by hand. Upgrade each with its own run, using `--dir`."
 }
 
 /// Everything that moves the project and repairs it.
@@ -278,10 +293,12 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
     if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
+    let others = ""
     if from != to {
         let tags = releases()?
         let old = marks(tags, from)?
         result.pins = stale_pins(version_lines(dir, old)?, from, old)
+        others = about_others(other_projects(dir, mut result.pins)?, from)
         if result.pins.any({ p => is_setting(p.file) }) {
             result.release = target(tags, to)?
             result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff`, then commit them."
@@ -289,21 +306,22 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     }
     let moves = if result.pins.any({ p => is_setting(p.file) }) { " Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again." } else { "" }
     // Only the run that moves the project knows these, so an agent that has more to do first must not lose them.
-    let keep = if from == to { "" } else { moves }
+    let keep = if from == to { "" } else { "$moves$others" }
     if result.problems.len() > 0 {
         result.status = "needs_edits"
         result.next = "Fix each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`.$keep"
         return result
     }
     if !run_tests {
-        result.next = "`blood check` passes. Tests were skipped, so run `blood test`, then review the changes with `git diff`."
+        result.next = "`blood check` passes. Tests were skipped, so run `blood test`, then review the changes with `git diff`.$others"
         return result
     }
     std.sys.Stdio.eprintln("testing on $to")
     let tested = std.sys.Process.run_status(blood(dir, to, ["test"]))?
-    if tested.status is .Code(0) { result.tests = "passed"; return result }
+    if tested.status is .Code(0) { result.tests = "passed"; result.next.push(others); return result }
     if has_no_tests("${tested.stdout}\n${tested.stderr}") {
         result.tests = "none"
+        result.next.push(others)
         return result
     }
     if needs_clang("${tested.stdout}\n${tested.stderr}") {
@@ -338,7 +356,7 @@ pub fn needs_clang(output: str) -> bool { output.contains("Blood requires Clang"
 
 /// An upgrade edits files in place, so the way back is Git.
 priv fn require_clean(dir: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
-    let .Some(status) = git(dir, ["status", "--porcelain", "--untracked-files=all"])? else { fail Refusal { why: "$dir is not in a Git repository, so an upgrade could not be undone. Commit it to Git, or pass --allow-dirty." } }
+    let .Some(status) = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "."])? else { fail Refusal { why: "$dir is not in a Git repository, so an upgrade could not be undone. Commit it to Git, or pass --allow-dirty." } }
     if has_unsaved_work(status) { fail Refusal { why: "There are uncommitted changes. Commit or stash them so the upgrade can be undone, or pass --allow-dirty." } }
 }
 

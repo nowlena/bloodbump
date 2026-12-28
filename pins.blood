@@ -184,6 +184,22 @@ pub fn stale_pins(lines: Vec<Pin>, version: str, marks: Vec<str>) -> Vec<Pin> {
     settings
 }
 
+/// Takes out places that belong to other Blood projects of the repository, and gives the folders of those.
+///
+/// They move with a run of their own. Changing only their version would skip their code. `own` is this
+/// project's folder, such as `app/`, and `workspace` is its workspace.blood, or empty.
+pub fn split_off(mut pins: Vec<Pin>, own: str, workspace: str) -> Vec<str> {
+    let others: Vec<str> = []
+    for p in pins {
+        if !is_manifest(p.file) || !p.text.contains("toolchain:") { continue }
+        let folder = p.file[..p.file.len() - base_name(p.file).len()].clone()
+        let member = folder.starts_with(own) && folder.len() > own.len() && is_member(workspace, folder[own.len()..folder.len() - 1].clone())
+        if folder != own && !member && !others.contains(folder) { others.push(folder) }
+    }
+    pins.retain({ p => !others.any({ o => if o.is_empty() { p.file == "package.blood" || p.file == "workspace.blood" } else { p.file.starts_with(o) } }) })
+    [if o.is_empty() { "." } else { o[..o.len() - 1].clone() } for o in others]
+}
+
 /// Folders with a `package.blood` that Git ignores, which is how a project keeps copies of Blood's packages.
 pub fn copied_packages(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("git")
