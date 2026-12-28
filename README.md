@@ -100,7 +100,8 @@ project is current, 1 when a newer version exists and 2 when it can't tell.
    packages they need, and never runs the project's script.
 5. Runs `blood pkg update` and `blood rewrite` for the new version. This also updates the packages in
    `package.lock`. A project that doesn't pin `toolchain` in its manifest is not given a pin.
-6. Runs `blood check` and repairs what it can. Where the compiler refuses a borrowed value, it tries
+6. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
+   replaces syntax the compiler says was removed. Where the compiler refuses a borrowed value, it tries
    adding `.clone()` at the places the compiler names. The compiler judges each edit, and one that it
    refuses is undone.
 7. Runs `blood test`, which runs the project's own code.

@@ -375,7 +375,7 @@ priv fn explain_missing(message: str) -> str {
 priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let copies = copied_packages(dir)?
-    let left = start
+    let left = rename(dir, version, start, copies, mut repairs)?
     let spent: u64 = 0
     let tries: u64 = 0
     let at: u64 = 0
@@ -414,6 +414,85 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
         if solved { at = 0 } else { std.sys.write_text(path, original)? }
     }
     left
+}
+
+/// Blood's own list of names that moved, from every release up to `version`.
+priv fn moved_names(version: str) -> Vec<Rename> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let found: Vec<Rename> = []
+    let home = std.sys.command("sh")
+    home.args = ["-c", "printf %s \"$$HOME\""]
+    let folder = "${std.sys.Process.run_status(home)?.stdout}/.blood/toolchains/v$version/share/migrations"
+    if !std.sys.Fs.exists(folder)? { return found }
+    for entry in std.sys.Fs.list(folder)? {
+        if entry.name.starts_with("to-") && entry.name.ends_with(".blood") { found.append_move(Rename.parse_all(std.sys.Fs.read_text(std.path.join(folder, entry.name))?)) }
+    }
+    found
+}
+
+/// Applies the renames Blood documents, and replaces removed syntax, in every refused file at once.
+///
+/// `blood rewrite` does this for downloaded packages only. A file is put back if the compiler still
+/// refuses a name that a rename introduced there.
+priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let left = start.clone()
+    let rules = moved_names(version)?
+    // Fixing one place can reveal the next in the same file. Each round must change something to go on.
+    for _round in 0..REPAIR_CHECKS {
+        let edits: Vec<Edit> = []
+        for c in left {
+            let f = c.fault.clone()
+            if !is_inside(f.file) || is_under(f.file, copies) { continue }
+            let old_syntax = f.code == "old_syntax"
+            let rule: Option<Rename> = if f.code == "unbound_name" { rename_in(f.message, rules) } else { .None }
+            if !old_syntax && rule.is_none() { continue }
+            let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
+            if at == edits.len() {
+                let text = std.sys.Fs.read_text(std.path.join(dir, f.file))?
+                edits.push(Edit { file: f.file.clone(), before: text.clone(), after: text, names: [] })
+            }
+            if rule is .Some(r) {
+                edits[at].after = r.apply(edits[at].after)
+                edits[at].names.push(r.to.clone())
+            }
+            if old_syntax { edits[at].after = with_modern_line(edits[at].after, f.line) }
+        }
+        if !edits.any({ e => e.before != e.after }) { return left }
+        for e in edits { std.sys.write_text(std.path.join(dir, e.file), e.after)? }
+        let now = check(dir, version)?
+        let undone = false
+        for e in edits {
+            if now.any({ c => c.fault.file == e.file && still_refused(c.fault, e.names) }) { std.sys.write_text(std.path.join(dir, e.file), e.before)?; undone = true }
+            else { repairs.append_move(changed_lines(e.file, e.before, e.after)) }
+        }
+        if undone { return check(dir, version)? }
+        left = now
+    }
+    left
+}
+
+/// `text` with line `number` in today's syntax.
+priv fn with_modern_line(text: str, number: u64) -> str {
+    let lines = text.split("\n")
+    if number == 0 || number > lines.len() { text.clone() } else { with_line(text, number, modern_syntax(lines[number - 1])) }
+}
+
+/// The compiler's own suggestion, or else the rule for that name.
+priv fn rename_in(message: str, rules: Vec<Rename>) -> Option<Rename> {
+    let offer = offered_rename(message)
+    if offer.is_some() { return offer }
+    let .Some(name) = unbound_name(message) else { return .None }
+    rename_for(name, rules)
+}
+
+/// A file with its names replaced.
+struct Edit { file: str, before: str, after: str, names: Vec<str> }
+
+/// Whether the compiler can't find one of `names`, or says the file no longer parses.
+priv fn still_refused(f: Fault, names: Vec<str>) -> bool {
+    if f.code == "syntax_error" { return true }
+    let .Some(name) = unbound_name(f.message) else { return false }
+    names.any({ n => name == n || name.starts_with("$n.") })
 }
 
 pub fn is_under(file: str, folders: Vec<str>) -> bool { folders.any({ f => file.starts_with("$f/") }) }

@@ -1,0 +1,38 @@
+namespace bloodbump
+
+const RULES: str = "Migration {\n    rules: [\n        .Rename { from: \"ui.motion.SETTLE\", to: \"motion.SETTLE\", origin: .Blood }\n        .Note { symbol: \"otel.TraceId\", message: \"gone\", origin: .Blood }\n    ]\n}"
+
+test "renames are read and notes are not" {
+    assert Rename.parse_all(RULES) == [Rename { from: "ui.motion.SETTLE", to: "motion.SETTLE" }]
+}
+
+test "the compiler's own suggestion is used, but not a removal" {
+    let offer = offered_rename("ui.srgb_u8_to_linear is not bound; renamed to color.from_srgb_u8 in 0.0.24 (run `blood rewrite --to 0.0.24`)")
+    assert offer == .Some(Rename { from: "ui.srgb_u8_to_linear", to: "color.from_srgb_u8" })
+    assert offered_rename("http.FetchReply is not bound; in 0.0.24: removed; use http.ClientResponse") == .None
+    assert offered_rename("ui.motion.X is not bound; did you mean motion.X?") == .None
+}
+
+test "a rule covers the names inside it" {
+    let rules = Rename.parse_all(RULES)
+    assert rename_for("ui.motion.SETTLE.enter", rules).is_some()
+    assert rename_for("ui.motion.SETTLED", rules).is_none()
+}
+
+test "only whole names are replaced" {
+    let r = Rename { from: "ui.motion.Spring", to: "motion.Spring" }
+    assert r.apply("a(ui.motion.Spring { x: 1 }, ui.motion.Springy, my.ui.motion.Spring)") == "a(motion.Spring { x: 1 }, ui.motion.Springy, my.ui.motion.Spring)"
+    assert r.apply("ui.motion.Spring") == "motion.Spring"
+}
+
+test "each changed line is one repair" {
+    let found = changed_lines("m.blood", "a\n  b\nc", "a\n  B\nc")
+    assert found == [Repair { file: "m.blood", line: 2, before: "b", after: "B" }]
+}
+
+test "removed syntax is rewritten the way the compiler asks" {
+    assert modern_syntax("    let mut i: u64 = 0") == "    let i: u64 = 0"
+    assert modern_syntax("pub copy struct Vec2 { x: f64 }") == "@derive(Copy) pub struct Vec2 { x: f64 }"
+    assert modern_syntax("copy enum Side { Left }") == "@derive(Copy) enum Side { Left }"
+    assert modern_syntax("    let muted = 1") == "    let muted = 1"
+}

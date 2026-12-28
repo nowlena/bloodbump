@@ -1,0 +1,85 @@
+namespace bloodbump
+
+/// A name that a Blood release moved.
+@derive(Eq, Show)
+pub struct Rename { from: str, to: str }
+
+/// Reads the `.Rename` rules in one of Blood's migration files.
+///
+/// `blood rewrite` applies these only to packages it downloaded itself, so a project that keeps its own
+/// copies of Blood's packages is skipped without a word.
+pub fn Rename.parse_all(rules: str) -> Vec<Rename> {
+    let found: Vec<Rename> = []
+    for raw in rules.lines() {
+        let line = raw.trim()
+        if !line.starts_with(".Rename ") { continue }
+        let parts = line.split("\"")
+        if parts.len() >= 4 && parts[0].ends_with("from: ") && parts[2].trim() == ", to:" { found.push(Rename { from: parts[1].clone(), to: parts[3].clone() }) }
+    }
+    found
+}
+
+/// The name in a compiler message such as `ui.motion.Spring is not bound; ...`.
+pub fn unbound_name(message: str) -> Option<str> {
+    let parts = std.text.split_once(message, " is not bound") catch { std.NotFound => return .None }
+    if parts.before.is_empty() || parts.before.contains(" ") { .None } else { .Some(parts.before) }
+}
+
+/// The rename the compiler offers in its message, when it offers one.
+pub fn offered_rename(message: str) -> Option<Rename> {
+    let .Some(from) = unbound_name(message) else { return .None }
+    let offer = std.text.split_once(message, "; renamed to ") catch { std.NotFound => return .None }
+    let to = std.text.split_once(offer.after, " in ") catch { std.NotFound => return .None }
+    if to.before.contains(" ") { .None } else { .Some(Rename { from, to: to.before }) }
+}
+
+/// The rule for `name` or for the longest name it belongs to: `ui.motion.SETTLE` covers `ui.motion.SETTLE.enter`.
+pub fn rename_for(name: str, rules: Vec<Rename>) -> Option<Rename> {
+    let best: Option<Rename> = .None
+    let longest: u64 = 0
+    for r in rules {
+        if r.from.len() > longest && (name == r.from || name.starts_with("${r.from}.")) { longest = r.from.len(); best = .Some(r.clone()) }
+    }
+    best
+}
+
+/// `text` with every whole use of `r.from` replaced. `my.ui.x` and `ui.xy` are not uses of `ui.x`.
+pub fn Rename.apply(r: Rename, text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let found = std.text.find_from(text, r.from, at) catch { std.NotFound => break }
+        let end = found + r.from.len()
+        let starts = found == 0 || !(is_word(text.byte(found - 1)) || text.byte(found - 1) == '.')
+        let whole = starts && (end >= text.len() || !is_word(text.byte(end)))
+        out.push(text[at..found].clone())
+        if whole { out.push(r.to) } else { out.push(r.from) }
+        at = end
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// One repair for each line that differs. Both texts must have the same number of lines.
+pub fn changed_lines(file: str, before: str, after: str) -> Vec<Repair> {
+    let (old, new) = (before.split("\n"), after.split("\n"))
+    let found: Vec<Repair> = []
+    for i in 0..std.num.min(old.len(), new.len()) {
+        if old[i] != new[i] { found.push(Repair { file: file.clone(), line: i + 1, before: old[i].trim(), after: new[i].trim() }) }
+    }
+    found
+}
+
+/// `line` with one piece of removed syntax written the way the compiler asks, or unchanged.
+pub fn modern_syntax(line: str) -> str {
+    let body = line.trim_start()
+    let indent = line[..line.len() - body.len()].clone()
+    if body.starts_with("let mut ") { return "${indent}let ${body[8..]}" }
+    for kind in ["struct ", "enum "] {
+        for shown in ["", "pub ", "priv "] {
+            let old = "${shown}copy $kind"
+            if body.starts_with(old) { return "$indent@derive(Copy) $shown$kind${body[old.len()..]}" }
+        }
+    }
+    line.clone()
+}
