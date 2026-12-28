@@ -19,7 +19,10 @@ pub struct Upgraded {
     /// Lines the tool changed, and lines that had to be written by hand.
     pub repaired: u64
     pub by_hand: u64
+    /// A number and what it counts, for the list of examples.
+    pub highlight: (str, str)
     pub steps: Vec<str>
+    pub repairs_why: str
     pub repairs: Vec<Repaired>
     pub left: Vec<Example>
     pub left_why: str
@@ -36,22 +39,23 @@ pub fn Upgraded.path(u: Upgraded) -> str { "/examples/${std.text.ascii_lower_str
 /// Every example, the one with the most to show first.
 pub fn examples() -> Vec<Upgraded> { [bloodshot(), blood_web()] }
 
-const NEW_COMMIT: str = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+const NEW_COMMIT: str = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
 const OLD_COMMIT: str = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
 
 pub fn bloodshot() -> Upgraded {
     Upgraded {
         name: "Bloodshot", repo: "https://github.com/anomalyco/bloodshot",
         commit: "c3226e3b375bb0b9acabe508093c81f6b97066c8", checked_on: "2026-12-28",
-        about: "Anomaly's film studio in code", lines: "427,129", from: "0.0.23", to: "0.0.25",
-        summary: "Without repairs, the new version stops it with 78 errors. Bloodbump repaired 154 lines in about a minute and left two to write by hand. With those two lines, it compiles.",
-        repaired: 154, by_hand: 2,
+        about: "Anomaly's film studio in code", lines: "427,129", from: "0.0.23", to: "0.0.26",
+        summary: "Changing only the version leaves 79 errors. Bloodbump repaired 156 lines in about a minute and a half and left two to write by hand. With those two lines, it compiles.",
+        repaired: 156, by_hand: 2, highlight: ("156", "repaired for you"),
         steps: [
-            "Run `bloodbump upgrade`. It stops before changing anything, because Bloodshot keeps its own copies of Blood's packages. It lists each place that names the old version, and says that 0.0.25 also needs `pkg/gpu`.",
+            "Run `bloodbump upgrade`. It stops before changing anything, because Bloodshot keeps its own copies of Blood's packages. It lists each place that names the old version, and says that 0.0.26 also needs `pkg/gpu`.",
             "Update the settings shown below, then run Bloodshot's own setup script to copy the new packages.",
-            "Run `bloodbump upgrade --from 0.0.25 --to 0.0.25`. It repairs 154 lines and explains the two that are left.",
+            "Run `bloodbump upgrade --from 0.0.26 --to 0.0.26`. It repairs 156 lines and explains the two that are left.",
             "Write those two lines and run the same command again. It compiles.",
         ],
+        repairs_why: "The compiler accepted every one of these edits. Blood's own rewrite handles the first three kinds and leaves 21 errors. Bloodbump goes on to fix the last two kinds, which leaves two.",
         repairs: [
             Repaired {
                 name: "Motion moved out of ui", lines: 122,
@@ -62,6 +66,16 @@ pub fn bloodshot() -> Upgraded {
                 name: "Color conversion was renamed", lines: 31,
                 why: "The function that turns an sRGB byte into linear light moved to color.",
                 example: Example { title: "src/verify/visual.blood, line 68", before: "let fg_r = ui.srgb_u8_to_linear(tr.rgba[0])", after: "let fg_r = color.from_srgb_u8(tr.rgba[0])" },
+            },
+            Repaired {
+                name: "A helper moved to std", lines: 1,
+                why: "Adding without overflow is now part of the standard library's number types.",
+                example: Example { title: "src/stage/eval.blood, line 205", before: "let clips = ui.sat_add_u64(ui.sat_add_u64(canvases, strokes), tris)", after: "let clips = std.u64.saturating_add(std.u64.saturating_add(canvases, strokes), tris)" },
+            },
+            Repaired {
+                name: "A package was not declared", lines: 1,
+                why: "Since 0.0.26, a package must list every package it uses. The renamed color functions come from one that Bloodshot's src/package.blood doesn't list. This one line clears 18 errors.",
+                example: Example { title: "src/package.blood, line 7", before: "deps: [\n    Dep { name: \"abi\" }", after: "deps: [\n    Dep { name: \"color\" }\n    Dep { name: \"abi\" }" },
             },
             Repaired {
                 name: "A borrowed value was reused", lines: 1,
@@ -88,12 +102,12 @@ pub fn bloodshot() -> Upgraded {
         ],
         settings_why: "The old version is on 55 lines of 14 scripts and settings. Bloodbump lists them all with the new commit and checksums. These are the ones for Linux on x86-64. The other systems, the Windows setup and thorn.js have their own.",
         settings: [
-            Example { title: "workspace.blood", before: "toolchain: \"0.0.23\"\n\"pkg/abi\",", after: "toolchain: \"0.0.25\"\n\"pkg/abi\", \"pkg/gpu\"," },
+            Example { title: "workspace.blood", before: "toolchain: \"0.0.23\"\n\"pkg/abi\",", after: "toolchain: \"0.0.26\"\n\"pkg/abi\", \"pkg/gpu\"," },
             Example { title: "scripts/BLOOD_SHA", before: OLD_COMMIT.clone(), after: NEW_COMMIT.clone() },
             Example {
                 title: "scripts/install-toolchain.sh",
                 before: "VER=\"0.0.23\"\nEXPECTED_SRC_SHA256=\"c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9\"\nEXPECTED_SHA256=\"22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a\"",
-                after: "VER=\"0.0.25\"\nEXPECTED_SRC_SHA256=\"dfb8e56d2ba0c6db691c971b5eaff9f90c2eaffb21c30b80cf037b14817ba0a6\"\nEXPECTED_SHA256=\"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84\"",
+                after: "VER=\"0.0.26\"\nEXPECTED_SRC_SHA256=\"36fb208d58bd6f8c749ca3d540fd16a3fa39a9d50f78456350c7fe72bf13f6ac\"\nEXPECTED_SHA256=\"48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6\"",
             },
         ],
     }
@@ -103,26 +117,32 @@ pub fn blood_web() -> Upgraded {
     Upgraded {
         name: "blood-web", repo: "https://github.com/anomalyco/blood-web",
         commit: "3f1b2592314d5529a44578bd515bc5dcc8f164f1", checked_on: "2026-12-28",
-        about: "Anomaly's web framework, which this site is built with", lines: "47,821", from: "0.0.23", to: "0.0.25",
-        summary: "It compiles on 0.0.25 with no code changes. Bloodbump confirmed that in four seconds and listed each script that still names the old version.",
-        repaired: 0, by_hand: 0,
+        about: "Anomaly's web framework, which this site is built with", lines: "47,821", from: "0.0.23", to: "0.0.26",
+        summary: "Two of its 12 packages stop compiling. Bloodbump found both in four seconds and says how to fix them, and the fix deletes more code than it adds.",
+        repaired: 0, by_hand: 2, highlight: ("10", "of 12 packages need no change"),
         steps: [
-            "Run `bloodbump upgrade --no-test`. It finds the current version in the project's scripts, because no manifest names it, and compiles the project on both versions.",
+            "Run `bloodbump upgrade --no-test`. It finds the current version in the project's scripts, because no manifest names it, and compiles the project on both versions. Two problems are left.",
+            "Delete the two blocks shown below.",
             "Update the settings shown below.",
             "Run the project's own tests, then commit.",
         ],
-        repairs: [], left: [], left_why: "",
+        repairs_why: "", repairs: [],
+        left_why: "Each of these functions calls the library's exported functions, only to keep them in the build. Since 0.0.26 that is refused in a package that another package depends on. The calls aren't needed: `@export` is enough. We built both libraries with and without them, and the exports are the same.",
+        left: [
+            Example { title: "examples/counter/counter.blood, line 106", before: "pub fn root(flag: u32) -> u32 {\n    if flag == 0x4257_4f50u32 {\n        let empty: [u8; 1] = ['0']\n        let scratch: [u8; 64] = [0u8; 64]\n        let h = bw_open(empty)\n        let _ = bw_mount(h, mut scratch)\n        let _ = bw_resume(h, mut scratch)\n        let _ = bw_event(h, 0u32, empty, mut scratch)\n        let _ = bw_flush(h, mut scratch)\n        let _ = bw_close(h)\n    }\n    0x4257_4f50u32\n}", after: "pub fn root(flag: u32) -> u32 {\n    let _ = flag\n    0x4257_4f50u32\n}" },
+            Example { title: "examples/blood-lang/app/main.blood, line 269", before: "pub fn root(flag: u32) -> u32 {\n    if flag == 0x4257_4f50u32 {\n        let empty: [u8; 1] = [0u8]\n        let scratch: [u8; 256] = [0u8; 256]\n        let h = bw_open_entry(empty, empty)\n        let _ = bw_mount(h, mut scratch)\n        let _ = bw_resume(h, mut scratch)\n        let _ = bw_event(h, 0u32, empty, mut scratch)\n        let _ = bw_notify(h, 5u32, 1u32, empty, mut scratch)\n        let _ = bw_flush(h, mut scratch)\n        let _ = bw_close(h)\n    }\n    0x4257_4f50u32\n}", after: "pub fn root(flag: u32) -> u32 {\n    let _ = flag\n    0x4257_4f50u32\n}" },
+        ],
         settings_why: "Bloodbump lists 16 lines in 4 files, with the new commit and checksums. These choose the version. In ci.yml, paths and cache names hold it too and change with them. The rest are comments, and a test about an old changelog that should stay as it is.",
         settings: [
             Example {
                 title: ".github/workflows/ci.yml, lines 24 and 25",
                 before: "BLOOD_VERSION: \"0.0.23\"\nBLOOD_SHA256: \"22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a\"",
-                after: "BLOOD_VERSION: \"0.0.25\"\nBLOOD_SHA256: \"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84\"",
+                after: "BLOOD_VERSION: \"0.0.26\"\nBLOOD_SHA256: \"48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6\"",
             },
             Example {
                 title: "scripts/build-windows.ps1, lines 24 and 26",
                 before: "$$BloodVersion = '0.0.23'\n$$BloodZipSha256 = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'",
-                after: "$$BloodVersion = '0.0.25'\n$$BloodZipSha256 = '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914'",
+                after: "$$BloodVersion = '0.0.26'\n$$BloodZipSha256 = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'",
             },
         ],
     }
@@ -156,14 +176,8 @@ pub fn cards(heading: str, mut v: web.View<web.NoMsg>) {
                 v.p { v => v.text("${u.about}. ${u.lines} lines of Blood, from ${u.from} to ${u.to}.") }
                 v.ul { v =>
                     v.role("list")
-                    if u.repaired > 0 {
-                        fact("${u.repaired}", "good", " repaired for you", mut v)
-                        fact("${u.by_hand}", "todo", " left to write", mut v)
-                    }
-                    else {
-                        fact("0", "good", " code changes", mut v)
-                        fact("${u.settings.len()}", "todo", " files to update", mut v)
-                    }
+                    fact(u.highlight.0, "good", " ${u.highlight.1}", mut v)
+                    fact("${u.by_hand}", "todo", " left to edit", mut v)
                 }
                 v.p { v => v.a(u.path()) { v => v.class("more"); v.text("See how ${u.name} moves") } }
             }
@@ -197,7 +211,7 @@ pub fn example_page(files: Files, u: Upgraded) -> web.Document {
                 v.ul { v =>
                     v.class("counts"); v.role("list")
                     count(u.repaired, "repaired for you", "steady", "h3l2 -9l2 9h3", mut v)
-                    count(u.by_hand, "left to write", "flat", "h6m4 0", mut v)
+                    count(u.by_hand, "left to edit", "flat", "h6m4 0", mut v)
                 }
             }
         }
@@ -212,7 +226,7 @@ pub fn example_page(files: Files, u: Upgraded) -> web.Document {
                 v.div { v =>
                     v.class("wrap")
                     v.h2 { v => v.text("What it repaired") }
-                    paragraph("The compiler accepted every one of these edits. Blood's own rewrite, tried before and after copying the new packages, changed none of Bloodshot's source.", mut v)
+                    paragraph(u.repairs_why, mut v)
                     for r in u.repairs {
                         v.div { v =>
                             v.class("split fix")
@@ -226,6 +240,8 @@ pub fn example_page(files: Files, u: Upgraded) -> web.Document {
                     }
                 }
             }
+        }
+        if u.by_hand > 0 {
             v.section { v =>
                 v.class("wrap split")
                 v.div { v =>
