@@ -139,7 +139,7 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Proc
         }
         let dir = std.sys.Fs.resolve(opts.dir)?
         let pin = pinned(dir)?
-        if from.is_empty() { from = pin ?? fail Refusal { why: "The project pins no version. Pass --from with the version it works on now." } }
+        if from.is_empty() { from = pin ?? guessed(dir)? ?? fail unknown_version(if to.is_empty() { latest()? } else { to.clone() }) }
         if to.is_empty() { to = latest()? }
         upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty })?
     } catch {

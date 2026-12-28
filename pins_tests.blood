@@ -1,0 +1,74 @@
+namespace bloodbump
+
+const TAGS: str = "2d107f137191b2c89b36998034017627a48fbf34\trefs/tags/v0.0.19\n37743b769c9addf5c6ed0357caede6d6e8979992\trefs/tags/v0.0.21\nf3fc22cb0beab5bef698feaf274a7d472deb61af\trefs/tags/v0.0.23\naaaa\trefs/tags/v0.0.24-rc1\n"
+
+priv fn pin(file: str, text: str) -> Pin { Pin { file: file.clone(), line: 1, text: text.clone() } }
+
+test "release tags are read and previews are left out" {
+    let tags = Tag.parse_all(TAGS)
+    assert tags.len() == 3
+    assert commit_of(tags, "0.0.21") == "37743b769c9addf5c6ed0357caede6d6e8979992"
+    assert commit_of(tags, "0.0.99") == ""
+}
+
+test "a version is matched whole" {
+    assert names_version("blood 0.0.2", "0.0.2")
+    assert names_version("v0.0.2-linux", "0.0.2")
+    assert names_version("Blood 0.0.2.", "0.0.2")
+    for text in ["127.0.0.2", "0.0.21", "10.0.0.2", "0.0.2.1"] { assert !names_version(text, "0.0.2") }
+}
+
+test "the version is found in scripts and CI, not in prose or other programs" {
+    let tags = Tag.parse_all(TAGS)
+    let lines: Vec<Pin> = [
+        pin(".github/workflows/ci.yml", "BLOOD_VERSION: 0.0.23"),
+        pin("scripts/setup.sh", "curl https://example.com/blood-0.0.23.tar.gz"),
+        pin("README.md", "Blood 0.0.19"), pin("README.md", "Blood 0.0.19 again"), pin("README.md", "Blood 0.0.19 once more"),
+        pin("package.json", "\"left-pad\": \"0.0.21\""),
+    ]
+    assert likely_version(lines, tags) == .Some("0.0.23")
+    assert likely_version([pin("package.json", "\"left-pad\": \"0.0.21\"")], tags) == .None
+    assert likely_version([pin("ci.yml", "blood 0.0.23"), pin("bench/.blood-version", "0.0.19")], tags) == .Some("0.0.19")
+}
+
+test "places naming the old version or its commit are listed, settings first" {
+    let commit = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
+    let lines: Vec<Pin> = [pin("README.md", "needs Blood 0.0.23"), pin("ci.yml", "BLOOD_SHA: $commit"), pin("ci.yml", "node 0.0.23"), pin("vendor.lock", "f3fc22c")]
+    let found = stale_pins(lines, "0.0.23", commit)
+    assert found.len() == 3
+    assert found[0].text.contains(commit)
+    assert found[2].file == "README.md"
+}
+
+test "a git grep answer becomes a place" {
+    assert parse_pin("a/b.yml:12:  x: 0.0.23") == .Some(Pin { file: "a/b.yml", line: 12, text: "x: 0.0.23" })
+    assert parse_pin("no place here") == .None
+}
+
+test "checksums are kept for compiler downloads only" {
+    let sum = "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"
+    assert Archive.parse_all("$sum  blood-0.0.25-linux-x86_64.tar.gz\n$sum  UPGRADE.md\nbad  blood-x\n") == [Archive { name: "blood-0.0.25-linux-x86_64.tar.gz", sha256: sum }]
+}
+
+test "copies of Blood's packages are told apart from caches and the project's own code" {
+    assert package_folders("pkg/tls/io/package.blood\n.blood/deps/x/package.blood\nnode_modules/a/package.blood\npkg/tls/a.blood\n") == ["pkg/tls/io"]
+    assert blood_folder("vendor/pkg/tls/io") == .Some("tls/io")
+    assert blood_folder("libs/tls") == .None
+}
+
+test "needed packages leave out the ones only tests need" {
+    let manifest = "Package {\n    deps: [\n        Dep { name: \"html\" }\n        // Dep { name: \"old\" }\n        Dep { name: \"tls.io\", caps: [.Fs, .Net] }\n    ]\n    test_deps: [\n        Dep { name: \"verify\" }\n    ]\n}"
+    assert needed_packages(manifest) == ["html", "tls.io"]
+    assert needed_packages("Package {\n    deps: [Dep { name: \"a\" }, Dep { name: \"b\" }]\n    test_deps: [Dep { name: \"c\" }]\n}") == ["a", "b"]
+}
+
+test "a manifest that does not exist is empty, in its place" {
+    let texts = read_manifests("Package {}\n\n@@bloodbump 200\n404: Not Found\n@@bloodbump 404\n")
+    assert texts.len() == 2
+    assert texts[0].contains("Package")
+    assert texts[1] == ""
+}
+
+test "only the outermost project folders are named" {
+    assert top_folders("blood/workspace.blood\nblood/lib/package.blood\nsite/tool/package.blood\n") == ["blood", "site/tool"]
+}

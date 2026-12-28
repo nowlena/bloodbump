@@ -31,6 +31,7 @@ test "doubling keeps the name" {
 }
 BLOOD
 echo ".blood/" > .gitignore
+echo 'BLOOD_VERSION: "0.0.23"' > ci.yml
 git init -q .
 git add -A
 git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m "Start"
@@ -43,4 +44,5 @@ grep -q '"status":"passes"' result.json
 grep -q '"tests":"passed"' result.json
 grep -q '\.\.s\.clone()' screens.blood
 grep -q 'toolchain: "0.0.25"' package.blood
+grep -q '"file":"ci.yml"' result.json
 echo "smoke test passed"

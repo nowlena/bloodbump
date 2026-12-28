@@ -23,6 +23,7 @@ blood check && blood test && blood lint && blood build bloodbump.main -o ./blood
 | `main.blood` | Command line |
 | `upgrade.blood` | `status` and `upgrade`: steps, JSON output, advice |
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |
+| `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |
 | `fault.blood` | Reads the compiler's diagnostics |
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |

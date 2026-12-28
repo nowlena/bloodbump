@@ -1,0 +1,291 @@
+namespace bloodbump
+
+/// A Blood release and the commit it was built from.
+@derive(Eq, Show)
+pub struct Tag { pub version: str, pub commit: str }
+
+/// A place outside the manifest that names the old Blood version or its commit.
+@derive(std.Json, Eq, Show)
+pub struct Pin {
+    /// Path from the top of the Git repository.
+    pub file: str
+    pub line: u64
+    pub text: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Archive { pub name: str, pub sha256: str }
+
+/// What a script or CI file needs to fetch the new version.
+@derive(std.Json, Eq, Show)
+pub struct Target {
+    /// Commit behind the tag `vX.Y.Z` in anomalyco/blood.
+    pub commit: str
+    /// What `blood --version` prints.
+    pub build: str
+    /// The release's downloads.
+    pub files: Vec<Archive>
+}
+
+const REPOSITORY: str = "https://github.com/anomalyco/blood"
+
+/// Lines longer than this are generated files, not settings.
+const LONGEST_LINE: u64 = 400
+
+/// Reads `git ls-remote --tags`, keeping plain version tags.
+pub fn Tag.parse_all(text: str) -> Vec<Tag> {
+    let tags: Vec<Tag> = []
+    for line in text.lines() {
+        let parts = line.split("\trefs/tags/v")
+        if parts.len() == 2 && is_version(parts[1]) { tags.push(Tag { version: parts[1].clone(), commit: parts[0].clone() }) }
+    }
+    tags
+}
+
+/// Every Blood release, or none when GitHub can't be reached.
+pub fn releases() -> Vec<Tag> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("env")
+    cmd.args = ["GIT_TERMINAL_PROMPT=0", "git", "ls-remote", "--tags", REPOSITORY]
+    cmd.timeout_ns = MINUTE
+    let answer = std.sys.Process.run_status(cmd)?
+    if answer.status is .Code(0) { Tag.parse_all(answer.stdout) } else { [] }
+}
+
+pub fn commit_of(tags: Vec<Tag>, version: str) -> str {
+    for t in tags { if t.version == version { return t.commit.clone() } }
+    ""
+}
+
+/// Reads a release's `SHA256SUMS.txt`, keeping the compiler downloads.
+pub fn Archive.parse_all(text: str) -> Vec<Archive> {
+    let files: Vec<Archive> = []
+    for line in text.lines() {
+        let words = line.split_whitespace()
+        if words.len() == 2 && words[0].len() == 64 && words[1].starts_with("blood-") {
+            files.push(Archive { name: words[1].clone(), sha256: words[0].clone() })
+        }
+    }
+    files
+}
+
+/// Facts about release `version`. Anything that can't be read is left empty.
+pub fn target(tags: Vec<Tag>, version: str) -> Target needs { std.sys.Process } fails { std.sys.IoError } {
+    let sums = std.sys.command("curl")
+    sums.args = ["-fsSL", "--proto", "=https", "--max-time", "30", "$REPOSITORY/releases/download/v$version/SHA256SUMS.txt"]
+    let listed = std.sys.Process.run_status(sums)?
+    let probe = std.sys.Process.run_status(blood(".", version, ["--version"]))?
+    Target {
+        commit: commit_of(tags, version),
+        build: if probe.status is .Code(0) { probe.stdout.trim() } else { "" },
+        files: if listed.status is .Code(0) { Archive.parse_all(listed.stdout) } else { [] },
+    }
+}
+
+/// Lines in the whole repository that hold something shaped like a version, or `commit`.
+///
+/// Changelogs are left out: they name old versions on purpose.
+pub fn version_lines(dir: str, commit: str) -> Vec<Pin> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "core.quotepath=off", "grep", "-nIE", "--full-name", "-e", "[0-9]+\\.[0-9]+\\.[0-9]+"]
+    if commit.len() == 40 { cmd.args.push("-e"); cmd.args.push(commit[..7].clone()) }
+    for word in ["--", ":/", ":(top,exclude,icase)*changelog*", ":(top,exclude)*.svg"] { cmd.args.push(word.clone()) }
+    cmd.cwd = dir.clone()
+    let answer = std.sys.Process.run_status(cmd)?
+    let found: Vec<Pin> = []
+    if !(answer.status is .Code(0)) { return found }
+    for line in answer.stdout.lines() { if parse_pin(line) is .Some(pin) { found.push(pin.clone()) } }
+    found
+}
+
+/// Reads one `file:line:text` answer from `git grep`.
+pub fn parse_pin(line: str) -> Option<Pin> {
+    let file = std.text.split_once(line, ":") catch { std.NotFound => return .None }
+    let rest = std.text.split_once(file.after, ":") catch { std.NotFound => return .None }
+    if rest.after.len() > LONGEST_LINE { return .None }
+    let number = std.num.parse_u64(rest.before) ?? 0
+    if number == 0 { return .None }
+    .Some(Pin { file: file.before.clone(), line: number, text: rest.after.trim() })
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Whether `text` holds `version` itself, not a longer number or another program's address.
+pub fn names_version(text: str, version: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(text, version, from) catch { std.NotFound => return false }
+        let end = at + version.len()
+        let before_ok = at == 0 || !(is_digit(text.byte(at - 1)) || text.byte(at - 1) == '.')
+        let after_ok = end >= text.len() || !(is_digit(text.byte(end)) || (text.byte(end) == '.' && end + 1 < text.len() && is_digit(text.byte(end + 1))))
+        if before_ok && after_ok { return true }
+        from = end
+    }
+}
+
+/// Whether the line is about Blood. A project's own version often looks the same.
+priv fn is_about_blood(pin: Pin) -> bool {
+    let words = std.text.ascii_lower_str("${base_name(pin.file)} ${pin.text}")
+    words.contains("blood") || words.contains("toolchain")
+}
+
+priv fn base_name(file: str) -> str { let parts = file.split("/"); parts[parts.len() - 1].clone() }
+
+priv fn is_prose(file: str) -> bool { file.ends_with(".md") || file.ends_with(".mdx") || file.ends_with(".txt") }
+
+/// The version a project works on, going by its scripts and CI files: the release named on most lines.
+///
+/// A `.blood-version` file settles it. This is a guess, so the caller must check that the project passes on it.
+pub fn likely_version(lines: Vec<Pin>, tags: Vec<Tag>) -> Option<str> {
+    let best = ""
+    let most: u64 = 0
+    for t in tags {
+        let count: u64 = 0
+        for pin in lines {
+            if !names_version(pin.text, t.version) { continue }
+            if base_name(pin.file) == ".blood-version" { return .Some(t.version.clone()) }
+            if is_about_blood(pin) && !is_prose(pin.file) { count += 1 }
+        }
+        if count > 0 && count >= most { best = t.version.clone(); most = count }
+    }
+    if best.is_empty() { .None } else { .Some(best) }
+}
+
+/// Every place that still names `version` or its commit, with settings before prose.
+pub fn stale_pins(lines: Vec<Pin>, version: str, commit: str) -> Vec<Pin> {
+    let settings: Vec<Pin> = []
+    let prose: Vec<Pin> = []
+    for pin in lines {
+        let named = (names_version(pin.text, version) && is_about_blood(pin)) || (commit.len() == 40 && pin.text.contains(commit[..7].clone()))
+        if !named { continue }
+        if is_prose(pin.file) { prose.push(pin.clone()) } else { settings.push(pin.clone()) }
+    }
+    settings.append_move(move prose)
+    settings
+}
+
+/// Folders with a `package.blood` that Git ignores, which is how a project keeps copies of Blood's packages.
+pub fn copied_packages(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "core.quotepath=off", "ls-files", "--others", "--ignored", "--exclude-standard", "--", "*package.blood"]
+    cmd.cwd = dir.clone()
+    let answer = std.sys.Process.run_status(cmd)?
+    if answer.status is .Code(0) { package_folders(answer.stdout) } else { [] }
+}
+
+/// The package folders in a list of files, without caches and build output.
+pub fn package_folders(listing: str) -> Vec<str> {
+    let folders: Vec<str> = []
+    for line in listing.lines() {
+        if !line.ends_with("/package.blood") { continue }
+        let folder = line[..line.len() - 14].clone()
+        let skip = folder.split("/").any({ part => part.starts_with(".") || part == "target" || part == "node_modules" || part == "dist" || part == "out" })
+        if !skip { folders.push(folder) }
+    }
+    folders
+}
+
+/// The folder below Blood's own `pkg`, such as `tls/io` for `blood/pkg/tls/io`, or `.None` when it isn't in one.
+pub fn blood_folder(folder: str) -> Option<str> {
+    let parts = "/$folder".split("/pkg/")
+    if parts.len() < 2 || parts[parts.len() - 1].is_empty() { .None } else { .Some(parts[parts.len() - 1].clone()) }
+}
+
+/// The packages a manifest needs to compile. Those only its tests need are left out.
+pub fn needed_packages(manifest: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let inside = false
+    for raw in manifest.lines() {
+        let line = raw.trim()
+        if line.starts_with("//") { continue }
+        if line.starts_with("deps:") { inside = true }
+        if !inside { continue }
+        let parts = line.split("Dep { name: \"")
+        for i in 1..parts.len() { found.push(parts[i].split("\"")[0].clone()) }
+        if line.ends_with("]") || line.ends_with("],") { inside = false }
+    }
+    found
+}
+
+/// Manifests of Blood's own packages at `version`, in the order asked. One that doesn't exist is empty.
+priv fn blood_manifests(folders: Vec<str>, version: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-sS", "--proto", "=https", "--max-time", "60", "-w", "\n$MARK%{http_code}\n"]
+    for f in folders { cmd.args.push("https://raw.githubusercontent.com/anomalyco/blood/v$version/pkg/$f/package.blood") }
+    let answer = std.sys.Process.run_status(cmd)?
+    let texts = read_manifests(answer.stdout)
+    if !(answer.status is .Code(0)) || texts.len() != folders.len() { fail Refusal { why: "Could not read Blood's packages for $version from GitHub. Try again when you are online." } }
+    texts
+}
+
+const MARK: str = "@@bloodbump "
+
+/// Splits curl's answers, each followed by its HTTP status.
+pub fn read_manifests(output: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    let text = ""
+    for line in output.lines() {
+        if line.starts_with(MARK) {
+            texts.push(if line.ends_with(" 200") { text.clone() } else { "" })
+            text = ""
+        }
+        else { text.push("$line\n") }
+    }
+    texts
+}
+
+/// Copies of Blood's packages in a project, and what `version` needs beside them.
+pub struct Copies { pub folders: Vec<str>, pub added: Vec<str> }
+
+/// Compares a project's copies with the same packages in `version`.
+///
+/// A release can make a package need another. Downloaded packages bring it along, copies don't.
+pub fn compare_copies(dir: str, folders: Vec<str>, version: str) -> Copies
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let result = Copies { folders: [], added: [] }
+    let names: Vec<str> = []
+    let had: Vec<str> = []
+    for f in folders {
+        let .Some(name) = blood_folder(f) else { continue }
+        result.folders.push(f.clone())
+        names.push(name.clone())
+        had.append_move(needed_packages(std.sys.Fs.read_text(std.path.join(std.path.join(dir, f), "package.blood"))?))
+    }
+    let asking = names.clone()
+    while asking.len() > 0 {
+        let next: Vec<str> = []
+        for text in blood_manifests(asking, version)? {
+            for need in needed_packages(text) {
+                let folder = need.replace(".", "/")
+                if had.contains(need) || names.contains(folder) || next.contains(folder) { continue }
+                next.push(folder)
+            }
+        }
+        for n in next { names.push(n.clone()); result.added.push("pkg/$n") }
+        asking = next
+    }
+    result
+}
+
+/// Folders that hold a Blood project, closest to the top first.
+pub fn nested_projects(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "core.quotepath=off", "ls-files", "--", "*workspace.blood", "*package.blood"]
+    cmd.cwd = dir.clone()
+    let answer = std.sys.Process.run_status(cmd)?
+    if answer.status is .Code(0) { top_folders(answer.stdout) } else { [] }
+}
+
+/// The folders of the listed manifests, without any that sits inside another.
+pub fn top_folders(listing: str) -> Vec<str> {
+    let folders: Vec<str> = []
+    for line in listing.lines() {
+        for name in ["/workspace.blood", "/package.blood"] {
+            if line.ends_with(name) { folders.push(line[..line.len() - name.len()].clone()) }
+        }
+    }
+    folders.sort_by_key({ f => f.len() })
+    let tops: Vec<str> = []
+    for f in folders { if !tops.any({ t => f == t || f.starts_with("$t/") }) { tops.push(f.clone()) } }
+    tops.sort()
+    tops
+}

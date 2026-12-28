@@ -16,6 +16,8 @@ test "the pin is read from the toolchain line only" {
     assert pin_in("Package {\n    name: \"a\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.24\"\n}") == .Some("0.0.24")
     assert pin_in("Package {\n    version: \"0.1.0\"\n}") == .None
     assert pin_in("/// toolchain: \"0.0.9\"\nPackage {}") == .None
+    assert pin_in("Workspace { members: [\"src\"], toolchain: \"0.0.19\" }") == .Some("0.0.19")
+    assert pin_in("Package { my_toolchain: \"0.0.19\" }") == .None
 }
 
 test "the compiler's report becomes problems with a place and advice" {
@@ -34,6 +36,13 @@ test "a failure with no diagnostics is never read as a pass" {
         assert read.is_none()
     }
     assert read_check("{\"ok\":true,\"diagnostics\":[]}")?.len() == 0
+}
+
+test "a project that must be set up first says so instead of showing the compiler's raw answer" {
+    let message = "parser: is not a directory inside the checkout"
+    let why = try { let _ = read_check("{\"ok\":false,\"error\":\"workspace_refused\",\"message\":\"$message\"}")?; "" } catch { Refusal { why, .. } => why, e => fail e }
+    assert why.contains("setup script")
+    assert why.contains(message)
 }
 
 test "a repair is kept only when it removes the problem without adding one" {

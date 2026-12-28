@@ -21,7 +21,7 @@ pub struct Repair { pub file: str, pub line: u64, pub before: str, pub after: st
 /// What an upgrade did and what is left. `next` always says what to do now.
 @derive(std.Json, Eq, Show)
 pub struct Upgrade {
-    /// `passes`, `needs_edits`, `tests_failed`, `tests_not_run`, `failed_before` or `refused`.
+    /// `passes`, `needs_edits`, `needs_packages`, `tests_failed`, `tests_not_run`, `failed_before` or `refused`.
     pub status: str
     pub from: str
     pub to: str
@@ -35,6 +35,12 @@ pub struct Upgrade {
     pub test_output: str = ""
     /// Path to Blood's own release notes for the new version, on this machine.
     pub notes: str = ""
+    /// Tracked files that still name the old version, such as CI and setup scripts.
+    pub pins: Vec<Pin> = []
+    /// Packages of Blood's own that the project must now copy too.
+    pub packages: Vec<str> = []
+    /// The new version's commit and checksums, for scripts that name them.
+    pub release: Target = Target { commit: "", build: "", files: [] }
 }
 
 /// Whether a project is on the newest Blood.
@@ -55,7 +61,7 @@ struct Release { version: str }
 
 const CHANNEL: str = "https://anoma.ly/release/blood/cli/stable.json"
 
-/// Checks spent looking for repairs, so a badly broken project still finishes.
+/// Whole-project checks spent on repairs, so a badly broken project still finishes.
 const REPAIR_CHECKS: u64 = 60
 
 const MINUTE: u64 = 60_000_000_000
@@ -86,9 +92,11 @@ priv fn blood(dir: str, version: str, args: Vec<str>) -> std.sys.Command {
 pub fn pin_in(manifest: str) -> Option<str> {
     for raw in manifest.lines() {
         let line = raw.trim()
-        if !line.starts_with("toolchain:") { continue }
-        let parts = line.split("\"")
-        if parts.len() >= 2 && is_version(parts[1]) { return .Some(parts[1].clone()) }
+        if line.starts_with("//") { continue }
+        let parts = line.split("toolchain: \"")
+        if parts.len() < 2 || !(parts[0].is_empty() || parts[0].ends_with(" ") || parts[0].ends_with("{")) { continue }
+        let version = parts[1].split("\"")[0].clone()
+        if is_version(version) { return .Some(version) }
     }
     .None
 }
@@ -114,12 +122,29 @@ pub fn is_newer(a: str, b: str) -> bool {
 }
 
 /// The project's pinned version. A workspace's manifest comes before a package's.
-pub fn pinned(dir: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Refusal } {
+pub fn pinned(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     for name in ["workspace.blood", "package.blood"] {
         let path = std.path.join(dir, name)
         if std.sys.Fs.exists(path)? { return pin_in(std.sys.Fs.read_text(path)?) }
     }
+    let nested = nested_projects(dir)?
+    if nested.len() > 0 { fail Refusal { why: "No workspace.blood or package.blood in $dir. Run this once for each Blood project below it, with --dir: ${shortened(nested, 12)}." } }
     fail Refusal { why: "No workspace.blood or package.blood in $dir. Pass --dir with the project's top folder." }
+}
+
+priv fn shortened(items: Vec<str>, most: u64) -> str {
+    if items.len() <= most { return std.text.join(items, ", ") }
+    "${std.text.join(items.slice(0, most), ", ")} and ${items.len() - most} more"
+}
+
+/// Stops when nothing in the project says which version it works on.
+pub fn unknown_version(newest: str) -> Refusal {
+    Refusal { why: "The project pins no version, and its scripts and CI files don't name one. Pass --from with the version it works on now. If you don't know it, run `bloodbump upgrade --from $newest --to $newest` to check and repair it on the newest version." }
+}
+
+/// The version a project works on when its manifest pins none, going by its scripts and CI files.
+pub fn guessed(dir: str) -> Option<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    likely_version(version_lines(dir, "")?, releases()?)
 }
 
 /// The newest stable version, from the address Blood's own updater reads.
@@ -135,10 +160,14 @@ pub fn latest() -> str needs { std.sys.Process } fails { std.sys.IoError, Refusa
 
 pub fn currency(dir: str) -> Currency needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     let pin = pinned(dir)? ?? ""
+    let guess = if pin.is_empty() { guessed(dir)? ?? "" } else { "" }
     let newest = latest()?
-    let current = !pin.is_empty() && !is_newer(newest, pin)
-    let next = if current { "Nothing to do." }
-        else if pin.is_empty() { "The project pins no version. Run `bloodbump upgrade --from X.Y.Z`, naming the version it works on now." }
+    let known = if pin.is_empty() { guess.clone() } else { pin.clone() }
+    let current = !known.is_empty() && !is_newer(newest, known)
+    let next = if current && pin.is_empty() { "The manifest pins no version, but the project's scripts name $guess. Nothing to do." }
+        else if current { "Nothing to do." }
+        else if !guess.is_empty() { "The manifest pins no version, but the project's scripts name $guess. Run `bloodbump upgrade`, which checks that first." }
+        else if pin.is_empty() { unknown_version(newest).why }
         else { "Run `bloodbump upgrade`." }
     Currency { pinned: pin, latest: newest, current, next }
 }
@@ -172,20 +201,41 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
         install(to)?
         fetch(dir, to)?
     }
+    if moving {
+        let copies = compare_copies(dir, copied_packages(dir)?, to)?
+        if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies)? }
+    }
     finish(dir, from, to, choices.run_tests) catch {
         Refusal { why, .. } => fail Refusal { why, changed: true }
         e => fail e
     }
 }
 
+/// Stops before editing a project that keeps its own copies of Blood's packages.
+///
+/// Only the project's script knows how it makes them, and other people's scripts are never run.
+priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade needs { std.sys.Process } fails { std.sys.IoError } {
+    let tags = releases()?
+    let commit = commit_of(tags, from)
+    let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
+    Upgrade {
+        status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
+        pins: stale_pins(version_lines(dir, commit)?, from, commit), release: target(tags, to)?,
+        next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.",
+    }
+}
+
 /// Everything that edits the project.
 priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let had_pin = pinned(dir)?.is_some()
+    // A project that pins its version elsewhere keeps doing so, so a second run must name the version.
+    let again = if had_pin { "run the same command again" } else { "run `bloodbump upgrade --from $to --to $to`" }
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
         run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?
         run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite")?
-        if !(pinned(dir)? is .Some(now) && now == to) { run_step(blood(dir, to, ["toolchain", "use", to.clone()]), "blood toolchain use")? }
+        if had_pin && !(pinned(dir)? is .Some(now) && now == to) { run_step(blood(dir, to, ["toolchain", "use", to.clone()]), "blood toolchain use")? }
     }
     std.sys.Stdio.eprintln("checking on $to")
     let left = check(dir, to)?
@@ -195,9 +245,19 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         status: "passes", from: from.clone(), to: to.clone(), problems: problems(left), repairs,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
+    if from != to {
+        let tags = releases()?
+        let commit = commit_of(tags, from)
+        result.pins = stale_pins(version_lines(dir, commit)?, from, commit)
+        if result.pins.len() > 0 {
+            result.release = target(tags, to)?
+            result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff` and commit them."
+        }
+    }
     if result.problems.len() > 0 {
         result.status = "needs_edits"
-        result.next = "Fix each entry in `problems` using its `advice`, then run the same command again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`."
+        result.next = "Fix each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`."
+        if result.pins.len() > 0 { result.next.push(" Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again.") }
         return result
     }
     if !run_tests {
@@ -209,13 +269,13 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     if tested.status is .Code(0) { result.tests = "passed"; return result }
     if needs_clang("${tested.stdout}\n${tested.stderr}") {
         result.status = "tests_not_run"
-        result.next = "The code passes `blood check` on $to, but its tests could not run because Clang is missing or too old. This is a problem with the machine, not the code. Install Clang 16 or newer, such as with `sudo apt install clang lld`, then run the same command again."
+        result.next = "The code passes `blood check` on $to, but its tests could not run because Clang is missing or too old. This is a problem with the machine, not the code. Install Clang 16 or newer, such as with `sudo apt install clang lld`, then $again."
         return result
     }
     result.status = "tests_failed"
     result.tests = "failed"
     result.test_output = tail("${tested.stdout}\n${tested.stderr}", 60)
-    result.next = "The code compiles but its tests fail. Check whether they passed on $from. If they did, fix the change in behavior, starting with the files in `repairs`, then run the same command again."
+    result.next = "The code compiles but its tests fail. Check whether they passed on $from. If they did, fix the change in behavior, starting with the files in `repairs`, then $again."
     result
 }
 
@@ -275,7 +335,10 @@ priv fn step_failed(name: str, answer: std.sys.Output) -> Refusal {
 
 priv fn check(dir: str, version: str) -> Vec<Complaint> needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
     let answer = std.sys.Process.run_status(blood(dir, version, ["check", "--json", "--all-errors"]))?
-    read_check(answer.stdout) catch { _ => fail Refusal { why: "`blood check` on $version failed: ${tail("${answer.stdout}\n${answer.stderr}", 8)}" } }
+    read_check(answer.stdout) catch {
+        Refusal { why, .. } => fail Refusal { why }
+        _ => fail Refusal { why: "`blood check` on $version failed: ${tail("${answer.stdout}\n${answer.stderr}", 8)}" }
+    }
 }
 
 /// Reads `blood check --json`. A failure that names no code is not something an edit can fix.
@@ -287,20 +350,27 @@ pub fn read_check(output: str) -> Vec<Complaint> fails { std.json.Bad, Refusal }
         let fault = if faults.len() > 0 { faults[0].clone() } else { Fault { code: "error", message: text.clone(), owner: "", file: "", line: 0 } }
         found.push(Complaint { fault, text: text.clone() })
     }
-    if !checked.ok && found.len() == 0 { fail Refusal { why: checked.message.clone() } }
+    if !checked.ok && found.len() == 0 { fail Refusal { why: explain_missing(checked.message) } }
     found
+}
+
+/// Adds what to do when packages a project lists aren't there, as in a new checkout that must be set up first.
+priv fn explain_missing(message: str) -> str {
+    let missing = message.contains("is not a directory inside the checkout") || message.contains("is not a workspace member")
+    if missing { "Blood can't find a package this project lists: $message. If the project has a setup script that copies packages into place, run it, then run this again." } else { message.clone() }
 }
 
 /// Tries small edits one at a time and keeps only those after which the compiler accepts that place.
 priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let copies = copied_packages(dir)?
     let left = start
     let spent: u64 = 0
     let at: u64 = 0
     while at < left.len() && spent < REPAIR_CHECKS {
         let target = left[at].fault.clone()
         at += 1
-        if !may_need_clone(target.code) || !is_inside(target.file) { continue }
+        if !may_need_clone(target.code) || !is_inside(target.file) || is_under(target.file, copies) { continue }
         let path = std.path.join(dir, target.file)
         if !std.sys.Fs.exists(path)? { continue }
         let original = std.sys.Fs.read_text(path)?
@@ -328,6 +398,8 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     }
     left
 }
+
+pub fn is_under(file: str, folders: Vec<str>) -> bool { folders.any({ f => file.starts_with("$f/") }) }
 
 /// Whether an edit to `line` removed `target` without causing a new problem in the same file.
 ///
@@ -385,6 +457,11 @@ pub fn Upgrade.text(u: Upgrade) -> str {
     let out = "Blood ${u.from} -> ${u.to}: ${u.status}\n"
     for r in u.repairs { out.push("\nrepaired ${r.file}:${r.line}\n  - ${r.before}\n  + ${r.after}\n") }
     for p in u.problems { out.push("\n${p.detail}\n  advice: ${p.advice}\n") }
+    if u.pins.len() > 0 { out.push("\nstill naming Blood ${u.from}:\n") }
+    for p in u.pins { out.push("  ${p.file}:${p.line}: ${p.text}\n") }
+    if u.packages.len() > 0 { out.push("\nnew packages to copy: ${std.text.join(u.packages, ", ")}\n") }
+    if !u.release.commit.is_empty() { out.push("\nBlood ${u.to}: commit ${u.release.commit}\n") }
+    for a in u.release.files { out.push("  ${a.sha256}  ${a.name}\n") }
     if !u.test_output.is_empty() { out.push("\n${u.test_output}\n") }
     out.push("\nNext: ${u.next}\n")
     out
