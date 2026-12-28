@@ -1,5 +1,8 @@
 namespace bloodbump
 
+/// How many times one package may be locked. Blood names one thing to change at a time.
+const LOCK_TRIES: u64 = 24
+
 /// A package that `user`'s code names and its package.blood doesn't list.
 @derive(Eq, Show)
 pub struct Missing {
@@ -96,12 +99,24 @@ pub struct Offer {
     pub dep: str
     /// Why Blood refused that line. Empty when it works and only needs a person to approve its permissions.
     pub refusal: str = ""
+    /// The grants that were tried with it, and the manifest they belong in.
+    pub grants: Vec<str> = []
+    pub root: str = ""
+    /// Permissions that a package must first have itself, each with its manifest.
+    pub ceiling: Vec<(str, str)> = []
+    /// Old names that can only change once the package is listed.
+    pub clears: Vec<str> = []
 }
 
 /// What to do about it, for the person who decides.
 pub fn Offer.advice(o: Offer) -> str {
     if !o.refusal.is_empty() {
         return "Adding `${o.dep}` to ${o.manifest} was tried, and Blood refused it: ${o.refusal}. If the two packages need each other, move the shared code to a package that both can list."
+    }
+    if !o.clears.is_empty() {
+        let grants = if o.grants.is_empty() { "" } else { " Add ${std.text.join(["`$g`" for g in o.grants], ", ")} to `grants` in ${o.root}." }
+        let own = std.text.join([" Add `${c.1}` to the package's own `caps` in ${c.0}." for c in o.ceiling], "")
+        return "The new name is in `${o.missing.name}`, which this project doesn't list. Add `${o.dep}` to `deps` in ${o.manifest}.$own$grants Then run `blood pkg lock` and this command again, which changes the names for you. This was tried and Blood finds them. It gives the package permissions, and Blood wants a person to approve those, so nothing was added."
     }
     "Add `${o.dep}` to `${o.missing.list()}` in ${o.manifest}. This line was tried and it clears the problem. It lets `${o.missing.name}` use what the line names, and Blood wants a person to approve that, so it was not added for you."
 }
@@ -116,6 +131,11 @@ pub fn wanted_dep(output: str, name: str) -> Option<str> {
         if line.starts_with(start) && line.ends_with("}") { return .Some(line[10..].clone()) }
     }
     .None
+}
+
+/// The grants that `blood pkg lock` asks for, for what package `name` brings along.
+pub fn wanted_grants(output: str, name: str) -> Vec<str> {
+    [line.trim()[7..].clone().trim() for line in output.lines() if line.trim().starts_with("grants:") && line.contains("via: [\"$name\"")]
 }
 
 /// What Blood says when two packages would depend on each other.
@@ -281,4 +301,225 @@ pub fn package_of(symbol: str) -> str {
     let parts = symbol.split(".")
     let end = parts.find_index({ p => !p.is_empty() && p.byte(0) >= 'A' && p.byte(0) <= 'Z' }) ?? (parts.len() - 1)
     std.text.join(parts.slice(0, end), ".")
+}
+
+/// `manifest` with less in it, when Blood refuses permissions that a new version no longer lets a package have.
+///
+/// Returns the entries it changed, each with what it became. It only ever takes permissions away.
+pub fn tightened(manifest: str, output: str) -> (str, Vec<(str, str)>) {
+    let text = manifest.clone()
+    let changed: Vec<(str, str)> = []
+    for line in output.lines() {
+        if between(line, "incompatible authority for '", "'") is .Some(name) {
+            let missing = between(line, "(missing caps: [", "]") ?? ""
+            let extra = [c.trim() for c in missing.split(",") if !c.trim().is_empty()]
+            for (start, end) in entries_of(text, "Dep {") {
+                let entry = text[start..end].clone()
+                if !entry.contains("name: \"$name\"") { continue }
+                let given = between(entry, "caps: [", "]") ?? ""
+                let kept = [c.trim() for c in given.split(",") if !c.trim().is_empty() && !extra.contains(c.trim())]
+                let after = entry.replace("caps: [$given]", "caps: [${std.text.join(kept, ", ")}]")
+                if after == entry { continue }
+                text = "${text[..start]}$after${text[end..]}"
+                changed.push((entry, after))
+                break
+            }
+        }
+        if between(line, "grant for ", " is not a dependency chain") is .Some(about) {
+            let chain = std.text.split_once(about, ": via ") catch { std.NotFound => continue }
+            let quoted = std.text.join(["\"$p\"" for p in chain.after.split(" -> ")], ",")
+            for (start, end) in entries_of(text, "Grant {") {
+                let entry = text[start..end].clone()
+                if (between(entry, "via: [", "]") ?? "").replace(" ", "") != quoted { continue }
+                text = without_entry(text, start, end)
+                changed.push((entry, ""))
+                break
+            }
+        }
+    }
+    (text, changed)
+}
+
+/// The permission that a package must have itself before it can give it to another, as `blood pkg lock` says it.
+pub fn wanted_ceiling(output: str) -> Option<(str, str)> {
+    for line in output.lines() {
+        let .Some(cap) = between(line, "capability '", "'") else { continue }
+        let .Some(name) = between(line, ": package '", "' own caps ceiling does not include") else { continue }
+        return .Some((name, cap))
+    }
+    .None
+}
+
+/// What stands between two marks in `text`.
+priv fn between(text: str, open: str, close: str) -> Option<str> {
+    let found = std.text.split_once(text, open) catch { std.NotFound => return .None }
+    let rest = std.text.split_once(found.after, close) catch { std.NotFound => return .None }
+    .Some(rest.before)
+}
+
+/// Where each entry that opens with `kind`, such as `Dep {`, starts and ends.
+priv fn entries_of(text: str, kind: str) -> Vec<(u64, u64)> {
+    let code = only_code(text)
+    let found: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    loop {
+        let start = std.text.find_from(code, kind, from) catch { std.NotFound => return found }
+        from = after_value(code, start + kind.len())
+        found.push((start, from))
+    }
+}
+
+/// Applies renames into one of Blood's packages that the project doesn't list yet.
+///
+/// Blood can't find the new names without the package, so both are tried together. If the package needs a
+/// permission, everything is put back, and the lines that work go to `offers` for a person to decide.
+priv fn adopt(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>, mut offers: Vec<Offer>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let left = start
+    let rules = Rename.parse_all(release_rules("0.0.0", version)?)
+    let tried: Vec<str> = []
+    loop {
+        // An adopted package changes what is left, so the names are read again each time.
+        let known = [c.clone() for c in left if c.fault.code == "unbound_name" && is_inside(c.fault.file) && !is_under(c.fault.file, copies)]
+        let next: Option<str> = .None
+        for c in known {
+            let .Some(r) = rename_in(c, rules) else { continue }
+            let name = package_of(r.to)
+            if name.is_empty() || name == "std" || name.starts_with("std.") || tried.contains(name) { continue }
+            tried.push(name.clone())
+            next = .Some(name)
+            break
+        }
+        let .Some(name) = next else { return left }
+        let lock = std.path.join(dir, "package.lock")
+        if !std.sys.Fs.exists(lock)? { continue }
+        let edits: Vec<Edit> = []
+        let clears: Vec<str> = []
+        // The packages whose code needs it and that don't list it.
+        let users: Vec<str> = []
+        for k in known {
+            let .Some(r) = rename_in(k, rules) else { continue }
+            if package_of(r.to) == name && manifest_above(dir, k.fault.file)? is .Some(m) {
+                if !users.contains(m) && !std.sys.Fs.read_text(std.path.join(dir, m))?.contains("name: \"$name\"") { users.push(m.clone()) }
+            }
+            let at = edits.find_index({ e => e.file == k.fault.file }) ?? edits.len()
+            if at == edits.len() {
+                let text = std.sys.Fs.read_text(std.path.join(dir, k.fault.file))?
+                edits.push(Edit { file: k.fault.file.clone(), before: text.clone(), after: text, names: [] })
+            }
+            edits[at].after = r.apply(edits[at].after)
+            if package_of(r.to) == name && !clears.contains(r.from) { clears.push(r.from.clone()) }
+        }
+        if users.is_empty() { continue }
+        let root = if std.sys.Fs.exists(std.path.join(dir, "workspace.blood"))? { "workspace.blood" } else { users[0].clone() }
+        let originals = [(f.0.clone(), f.1.clone()) for f in project_files(dir)? if is_manifest(f.0) && !is_under(f.0, copies)]
+        let tops = originals.clone()
+        originals.push(("package.lock", std.sys.Fs.read_text(lock)?))
+        for e in edits { originals.push((e.file.clone(), e.before.clone())) }
+        let found = adopt_with(dir, version, tops, (users.clone(), root.clone()), edits, name, originals) catch { e => { restore(dir, originals)?; fail e } }
+        let .Some(a) = found else { restore(dir, originals)?; settle(dir)?; continue }
+        let missing = Missing { name: name.clone(), user: "", external: true, tests: false }
+        if !a.asked {
+            settle(dir)?
+            std.sys.Stdio.eprintln("declared $name in ${std.text.join(users, ", ")}")
+            for e in edits { repairs.append_move(changed_lines(e.file, (e.before.clone(), e.after.clone()), "rename")) }
+            repairs.append_move(a.changed.clone())
+            for u in users { repairs.push(Repair { file: u.clone(), line: line_of(std.sys.Fs.read_text(std.path.join(dir, u))?, a.dep), kind: "dependency", before: "", after: a.dep.clone() }) }
+            left = a.now.clone()
+            continue
+        }
+        restore(dir, originals)?
+        settle(dir)?
+        if !a.changed.is_empty() {
+            // Taking permissions away needs nobody's approval, and the lines on offer only work after it.
+            try_texts(dir, trials_for(dir, originals, a.tops))?
+            let locked = std.sys.Process.run_status(blood(dir, version, ["pkg", "lock"])) catch { e => { restore(dir, originals)?; fail e } }
+            if !(locked.status is .Code(0)) { restore(dir, originals)?; settle(dir)?; continue }
+            settle(dir)?
+            std.sys.Stdio.eprintln("took out permissions that $version no longer lets a package have")
+            repairs.append_move(a.changed.clone())
+        }
+        offers.push(Offer { missing, manifest: std.text.join(users, " and "), dep: a.dep.clone(), grants: a.grants.clone(), root, ceiling: a.ceiling.clone(), clears })
+    }
+}
+
+/// A package that Blood accepts together with the renames into it.
+struct Adopted {
+    now: Vec<Complaint>
+    dep: str
+    grants: Vec<str>
+    ceiling: Vec<(str, str)>
+    /// Whether it needs a permission that a person must approve.
+    asked: bool
+    /// The manifests without the package, and what had to be taken out of them.
+    tops: Vec<(str, str)>
+    changed: Vec<Repair>
+}
+
+/// The edits that turn `originals` into `after`. Blood writes package.lock itself.
+priv fn trials_for(dir: str, originals: Vec<(str, str)>, after: Vec<(str, str)>) -> Vec<Trial> {
+    let all: Vec<Trial> = []
+    for (file, before) in originals {
+        let path = std.path.join(dir, file)
+        if file == "package.lock" { all.push(Trial { path: path.clone(), before: before.clone(), after: "" }) }
+        if after.find({ a => a.0 == file }) is .Some(a) { all.push(Trial { path, before: before.clone(), after: a.1.clone() }) }
+    }
+    all
+}
+
+/// Tries the renames with the package's lines, adding what Blood asks for until it accepts them or says something else.
+///
+/// `start` is every manifest. `places` says which of them list the package, and which one holds the grants.
+priv fn adopt_with(dir: str, version: str, start: Vec<(str, str)>, places: (Vec<str>, str), edits: Vec<Edit>, name: str, originals: Vec<(str, str)>) -> Option<Adopted>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let tops = start.clone()
+    let changed: Vec<Repair> = []
+    let dep = "Dep { name: \"$name\", source: .Blood }"
+    let grants: Vec<str> = []
+    let ceiling: Vec<(str, str)> = []
+    let asked = false
+    for _ in 0..LOCK_TRIES {
+        let after = tops.clone()
+        for i in 0..after.len() {
+            let file = after[i].0.clone()
+            let entries: Vec<(str, str)> = if places.0.contains(file) { [("deps", dep.clone())] } else { [] }
+            if file == places.1 { for g in grants { entries.push(("grants", g.clone())) } }
+            for c in ceiling { if c.0 == file { entries.push(("caps", c.1.clone())) } }
+            for (key, entry) in entries {
+                let .Some(more) = with_dep(after[i].1, key, entry) else { return .None }
+                after[i].1 = more
+            }
+        }
+        for e in edits { after.push((e.file.clone(), e.after.clone())) }
+        try_texts(dir, trials_for(dir, originals, after))?
+        let locked = std.sys.Process.run_status(blood(dir, version, ["pkg", "lock"]))?
+        if locked.status is .Code(0) {
+            let now = check(dir, version) catch {
+                Refusal { .. } => return .None
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
+            let lost = now.any({ c => c.fault.file.is_empty() || (c.lost_name() is .Some(n) && package_of(n) == name) })
+            return if lost { .None } else { .Some(Adopted { now, dep, grants, ceiling, asked, tops, changed }) }
+        }
+        let said = "${locked.stdout}\n${locked.stderr}"
+        let moved = false
+        for i in 0..tops.len() {
+            let (text, entries) = tightened(tops[i].1, said)
+            for (was, now) in entries {
+                changed.push(Repair { file: tops[i].0.clone(), line: line_of(start[i].1, was), kind: "dependency", before: was.clone(), after: now.clone() })
+                moved = true
+            }
+            tops[i].1 = text
+        }
+        if moved { continue }
+        if wanted_dep(said, name) is .Some(wanted) { if wanted != dep { dep = wanted; asked = true; moved = true } }
+        for g in wanted_grants(said, name) { if !grants.contains(g) { grants.push(g.clone()); asked = true; moved = true } }
+        if wanted_ceiling(said) is .Some((who, cap)) {
+            if tops.find({ t => between(t.1, "name: \"", "\"") == .Some(who.clone()) }) is .Some(t) {
+                if !ceiling.contains((t.0.clone(), cap.clone())) { ceiling.push((t.0.clone(), cap.clone())); asked = true; moved = true }
+            }
+        }
+        if !moved { return .None }
+    }
+    .None
 }

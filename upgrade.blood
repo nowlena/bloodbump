@@ -580,6 +580,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     // A moved name can belong to a package that isn't declared yet, and declaring it can reveal more moved names.
     let declared = repairs.len()
     left = declare(dir, version, move left, copies, mut repairs, mut offers)?
+    left = adopt(dir, version, move left, copies, mut repairs, mut offers)?
     if repairs.len() > declared { left = rename(dir, version, left, copies, mut repairs)? }
     left = require_owned(dir, version, move left, copies, mut repairs)?
     let spent: u64 = 0
@@ -776,7 +777,8 @@ pub fn with_offers(all: Vec<Problem>, offers: Vec<Offer>) -> Vec<Problem> {
     let out: Vec<Problem> = []
     for p in all {
         let wanted = Missing.parse(p.message)
-        let offer = offers.find({ o => wanted is .Some(m) && m.name == o.missing.name && m.user == o.missing.user })
+        let name = lost_name(p.code, p.message, p.detail) ?? ""
+        let offer = offers.find({ o => o.clears.any({ c => name == c || name.starts_with("$c.") }) || (wanted is .Some(m) && m.name == o.missing.name && m.user == o.missing.user) })
         if offer is .Some(o) { out.push(Problem { advice: o.advice(), ..p.clone() }) } else { out.push(p.clone()) }
     }
     out

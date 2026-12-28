@@ -77,3 +77,30 @@ test "a package is told apart from what is in it" {
     assert package_of("otel.http.Config.new") == "otel.http" && package_of("otel.http.send") == "otel.http"
     assert package_of("http.Client") == "http" && package_of("send").is_empty()
 }
+
+test "a new package is offered with every line that Blood asks for" {
+    let output = "  transitive dependency 'http' (via otel.http -> http) requires caps: [.Net]\n    grants:   Grant { via: [\"otel.http\", \"http\"], caps: [.Net] }\n  direct dependency\n    manifest: Dep { name: \"otel.http\", source: .Blood, caps: [.Net] }\n    grants:   Grant { via: [\"other\", \"http\"], caps: [.Net] }"
+    let grants = wanted_grants(output, "otel.http")
+    assert grants == ["Grant { via: [\"otel.http\", \"http\"], caps: [.Net] }"]
+    let missing = Missing { name: "otel.http", user: "", external: true, tests: false }
+    let offer = Offer { missing, manifest: "package.blood", dep: "Dep", grants, root: "workspace.blood", clears: ["otel.OtlpHttpConfig"] }
+    assert offer.advice().contains("to `grants` in workspace.blood") && offer.advice().contains("nothing was added")
+}
+
+test "a permission the package itself lacks is part of the offer" {
+    let said = "pkg: package.blood: cannot grant 'log' capability '.Stdio': package 'vital' own caps ceiling does not include '.Stdio'"
+    assert wanted_ceiling(said) == .Some(("vital", ".Stdio")) && wanted_ceiling("pkg: something else").is_none()
+    let missing = Missing { name: "otel.http", user: "", external: true, tests: false }
+    let offer = Offer { missing, manifest: "package.blood", dep: "Dep", ceiling: [("package.blood", ".Stdio")], clears: ["otel.OtlpHttpConfig"] }
+    assert offer.advice().contains("Add `.Stdio` to the package's own `caps` in package.blood.")
+}
+
+test "permissions that a package may no longer have are taken away" {
+    let manifest = "Package {\n    deps: [\n        Dep { name: \"otel\", source: .Blood, caps: [.Clock, .Env, .Fs, .Net] }\n    ]\n    grants: [\n        Grant { via: [\"otel\", \"http\"], caps: [.Net] }\n        Grant { via: [\"otel\", \"http\", \"tls\"], caps: [.Fs] }\n    ]\n}"
+    let (narrow, first) = tightened(manifest, "pkg: incompatible authority for 'otel': requires caps: [.Clock, .Env, .Fs, .Net], but upstream external edge otel.http -> otel (missing caps: [.Fs, .Net]) does not allow it")
+    assert narrow.contains("source: .Blood, caps: [.Clock, .Env] }") && first.len() == 1
+    let (rest, second) = tightened(narrow, "pkg: package.blood: grant for http: via otel -> http is not a dependency chain the locked packages write")
+    assert !rest.contains("[\"otel\", \"http\"]") && rest.contains("\"tls\"") && second[0].1.is_empty()
+    let (same, none) = tightened(manifest, "pkg: something else")
+    assert same == manifest && none.is_empty()
+}

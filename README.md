@@ -101,7 +101,7 @@ the old version, before anything was changed. Only the run that moves the projec
 |---|---|
 | `rename` | Used a name's new spelling |
 | `syntax` | Replaced syntax that was removed, or a call that is no longer needed |
-| `dependency` | Listed a package in `package.blood`, or took out one that Blood deleted. Then `after` is empty |
+| `dependency` | Changed `package.blood`: listed a package, took out one that Blood deleted, or took away a permission that Blood no longer lets a package have. `after` is empty when the whole entry is gone |
 | `bound` | Required `std.Storable` in generic code |
 | `move` | Handed a list over to a loop. Nothing is copied |
 | `clone` | Copied a value that is only borrowed |
@@ -168,7 +168,8 @@ covers what all of them changed.
    it. The compiler judges each edit, and one that it refuses is undone.
 
    It never approves a permission. A package keeps the ones your project already grants it. If it needs a
-   new one, the exact line to add is in that problem's `advice`, for you to decide.
+   new one, the exact lines to add are in that problem's `advice`, for you to decide. It can take away a
+   permission that the new version no longer lets a package have.
 8. Runs `blood test`, which runs the project's own code. `--no-test` skips this and the tests in step 4.
 
 If the project is already on the target version, only steps 7 and 8 run. That is how you check your edits.
