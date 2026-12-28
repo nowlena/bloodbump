@@ -450,7 +450,8 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
             if !is_inside(f.file) || is_under(f.file, copies) { continue }
             let old_syntax = f.code == "old_syntax"
             let rule: Option<Rename> = if f.code == "unbound_name" { rename_in(f.message, rules) } else { .None }
-            if !old_syntax && rule.is_none() { continue }
+            let copied = is_needless_copy(f)
+            if !old_syntax && !copied && rule.is_none() { continue }
             let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
             if at == edits.len() {
                 let text = std.sys.Fs.read_text(std.path.join(dir, f.file))?
@@ -461,6 +462,7 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
                 edits[at].names.push(r.to.clone())
             }
             if old_syntax { edits[at].after = with_modern_line(edits[at].after, f.line) }
+            if copied { edits[at].after = without_copy(edits[at].before, edits[at].after, f.line, column_of(c.text, f)) }
         }
         if !edits.any({ e => e.before != e.after }) { return left }
         for e in edits { std.sys.write_text(std.path.join(dir, e.file), e.after)? }

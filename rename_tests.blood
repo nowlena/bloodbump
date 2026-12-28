@@ -36,3 +36,13 @@ test "removed syntax is rewritten the way the compiler asks" {
     assert modern_syntax("copy enum Side { Left }") == "@derive(Copy) enum Side { Left }"
     assert modern_syntax("    let muted = 1") == "    let muted = 1"
 }
+
+test "a copy of a plain number is dropped where the compiler points" {
+    let fault = Fault { code: "dot_call", message: "no method `.to_owned` on `u32`", owner: "", file: "a.blood", line: 2 }
+    assert is_needless_copy(fault)
+    assert !is_needless_copy(Fault { message: "no method `.to_owned` on `Name`", ..fault.clone() })
+    assert column_of("[check] rejected dot_call: m\n  --> a.blood:2:17\n   |", fault) == 17
+    let text = "x\nf(s.to_owned(), n.to_owned())\n"
+    assert without_copy(text, text, 2, 17) == "x\nf(s.to_owned(), n)\n"
+    assert without_copy(text, "x\nchanged\n", 2, 17) == "x\nchanged\n"
+}

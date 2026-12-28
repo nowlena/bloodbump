@@ -83,3 +83,32 @@ pub fn modern_syntax(line: str) -> str {
     }
     line.clone()
 }
+
+/// Whether the compiler refuses `.to_owned()` on a plain number or truth value.
+///
+/// Since 0.0.26 a match on a borrowed one gives the value itself, so there is nothing left to copy.
+pub fn is_needless_copy(f: Fault) -> bool {
+    if f.code != "dot_call" || !f.message.starts_with("no method `.to_owned` on `") { return false }
+    let kind = f.message.split("`")[3].clone()
+    let plain: Vec<str> = ["bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"]
+    plain.contains(kind)
+}
+
+/// The column of `f` in the compiler's own words, or 0 when it gives none.
+priv fn column_of(text: str, f: Fault) -> u64 {
+    for spot in spots(text, f.file) { if spot.line == f.line { return spot.column } }
+    0
+}
+
+/// `now` without the first `.to_owned()` at or after `column` on line `number`.
+///
+/// A line that was already changed is left for the next round, because its columns have moved.
+pub fn without_copy(before: str, now: str, number: u64, column: u64) -> str {
+    let (old, lines) = (before.split("\n"), now.split("\n"))
+    if number == 0 || number > lines.len() || number > old.len() || lines[number - 1] != old[number - 1] { return now.clone() }
+    let line = lines[number - 1].clone()
+    if column == 0 || column > line.len() { return now.clone() }
+    let at = std.text.find_from(line, ".to_owned()", column - 1) catch { std.NotFound => return now.clone() }
+    lines[number - 1] = "${line[..at]}${line[at + 11..]}"
+    std.text.join(lines, "\n")
+}
