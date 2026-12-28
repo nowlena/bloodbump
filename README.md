@@ -30,7 +30,8 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
    the command `next` gives.
 6. If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the commit and
    checksums. Leave changelogs and other history alone, and recreate lock files with the tool that made them.
-7. Read the full `git diff` before committing. `repairs` lists only the edits made by the latest run.
+7. Read the full `git diff` before committing. `repairs` lists only the edits this tool made in the latest
+   run, and `rewritten` counts the lines that `blood rewrite` changed before them.
 
 `problems[].line` is where the refused code starts, so the edit can belong further down. `detail` shows
 the code. `notes` is the path to Blood's own release notes for the new version. Read them when `advice`
@@ -70,6 +71,7 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
     "before": "let adjusted = Screen { scale: scale, ..s }",
     "after": "let adjusted = Screen { scale: scale, ..s.clone() }"
   }],
+  "rewritten": 11,
   "tests": "not_run",
   "test_output": "",
   "notes": "~/.blood/toolchains/v0.0.25/share/migrations/UPGRADE.md",

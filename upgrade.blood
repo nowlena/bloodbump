@@ -29,6 +29,8 @@ pub struct Upgrade {
     pub next: str
     pub problems: Vec<Problem> = []
     pub repairs: Vec<Repair> = []
+    /// Lines of code that `blood rewrite` changed before `repairs` were made.
+    pub rewritten: u64 = 0
     /// `passed`, `failed`, `not_run`, or `none` when the project has no tests.
     pub tests: str = "not_run"
     /// The end of the test output when tests failed.
@@ -234,10 +236,13 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     let had_pin = pinned(dir)?.is_some()
     // A project that pins its version elsewhere keeps doing so, so a second run must name the version.
     let again = if had_pin { "run the same command again" } else { "run `bloodbump upgrade --from $to --to $to`" }
+    let rewritten: u64 = 0
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
         run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?
+        let before = sources(dir)?
         run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite")?
+        for (file, old) in before { rewritten += new_lines(old, std.sys.Fs.read_text(std.path.join(dir, file))?) }
         if had_pin && !(pinned(dir)? is .Some(now) && now == to) { run_step(blood(dir, to, ["toolchain", "use", to.clone()]), "blood toolchain use")? }
     }
     std.sys.Stdio.eprintln("checking on $to")
@@ -246,7 +251,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     let offers: Vec<Offer> = []
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: with_offers(problems(left), offers), repairs,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_offers(problems(left), offers), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
     if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
@@ -286,6 +291,35 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     result.test_output = tail("${tested.stdout}\n${tested.stderr}", 60)
     result.next = "The code compiles but its tests fail. Check whether they passed on $from. If they did, fix the change in behavior, starting with the files in `repairs`, then $again."
     result
+}
+
+/// The project's own code, as Git tracks it. Manifests are left out.
+priv fn sources(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "core.quotepath=off", "ls-files", "--", "*.blood", ":(exclude)*package.blood", ":(exclude)*workspace.blood"]
+    cmd.cwd = dir.clone()
+    let answer = std.sys.Process.run_status(cmd)?
+    let found: Vec<(str, str)> = []
+    if !(answer.status is .Code(0)) { return found }
+    for file in answer.stdout.lines() {
+        // A deleted file is still listed, and this count is not worth stopping for.
+        let text = std.sys.Fs.read_text(std.path.join(dir, file)) catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        found.push((file.clone(), text))
+    }
+    found
+}
+
+/// How many lines of `now` were not in `before`, wherever they moved to.
+pub fn new_lines(before: str, now: str) -> u64 {
+    if before == now { return 0 }
+    let known: Map<str, u64> = Map.new<str, u64>()
+    for line in before.lines() { known.insert(line.clone(), (known.get(line) ?? 0) + 1) }
+    let count: u64 = 0
+    for line in now.lines() {
+        let have = known.get(line) ?? 0
+        if have == 0 { count += 1 } else { known.insert(line.clone(), have - 1) }
+    }
+    count
 }
 
 priv fn notes(version: str) -> str { "~/.blood/toolchains/v$version/share/migrations/UPGRADE.md" }
@@ -596,6 +630,7 @@ pub fn has_no_tests(output: str) -> bool { output.contains("no matching tests") 
 pub fn Upgrade.text(u: Upgrade) -> str {
     if u.status == "refused" { return "Stopped. ${for_person(u.next)}\n" }
     let out = "${u.headline()}\n"
+    if u.rewritten > 0 { out.push("\nUpdated by `blood rewrite`: ${counted(u.rewritten, "line")}, shown by `git diff`\n") }
     if u.repairs.len() > 0 {
         out.push("\nFixed for you: ${counted(u.repairs.len(), "line")}\n")
         for r in u.repairs.slice(0, std.num.min(u.repairs.len(), SHOWN)) {

@@ -122,6 +122,19 @@ test "advice follows the message when one code covers unrelated problems" {
     assert advice(fault("cannot_mutate_immutable_borrow", "m")).contains("type parameter")
 }
 
+test "lines that a rewrite changed are counted, not lines that moved" {
+    assert new_lines("a\nb\nc\n", "a\nb\nc\n") == 0
+    assert new_lines("a\nb\nc\n", "a\nB\nc\n") == 1
+    assert new_lines("a\nb\nc\n", "new\na\nb\nc\n") == 1
+    assert new_lines("a\na\n", "a\na\na\n") == 1
+}
+
+test "a person is told what Blood's own rewrite changed" {
+    let done = Upgrade { status: "passes", from: "0.0.25", to: "0.0.26", next: "n", rewritten: 11 }
+    assert done.text().contains("Updated by `blood rewrite`: 11 lines")
+    assert !Upgrade { rewritten: 0, ..done.clone() }.text().contains("blood rewrite")
+}
+
 priv fn fault(code: str, message: str) -> Fault {
     Fault { code: code.clone(), message: message.clone(), owner: "a.main", file: "a.blood", line: 1 }
 }
