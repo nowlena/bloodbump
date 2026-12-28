@@ -63,3 +63,12 @@ test "a new permission is offered with the line that works, not granted" {
     assert with_offers([problem.clone()], [offer.clone()])[0].advice.contains("caps: [.Net]")
     assert with_offers([problem], [])[0].advice == "old"
 }
+
+test "two packages that would need each other get advice that says so" {
+    let said = "`blood check` on 0.0.26 failed: error: a/package.blood: dependency cycle involving 'a' and 'b'\nmore"
+    let .Some(refusal) = cycle_in(said) else { assert false; return }
+    assert refusal == "dependency cycle involving 'a' and 'b'"
+    let missing = Missing { name: "b", user: "a", external: false, tests: false }
+    let advice = Offer { missing, manifest: "a/package.blood", dep: "Dep { name: \"b\" }", refusal }.advice()
+    assert advice.contains("Blood refused it: dependency cycle") && !advice.contains("clears the problem")
+}

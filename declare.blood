@@ -87,12 +87,22 @@ pub fn is_from_blood(lock: str, name: str) -> bool {
     false
 }
 
-/// A package whose line needs a permission that only a person should give. The line was tried and it works.
+/// What was tried for a package that could not be declared for the person.
 @derive(Eq, Show)
-pub struct Offer { pub missing: Missing, pub manifest: str, pub dep: str }
+pub struct Offer {
+    pub missing: Missing
+    pub manifest: str
+    /// The line that was tried.
+    pub dep: str
+    /// Why Blood refused that line. Empty when it works and only needs a person to approve its permissions.
+    pub refusal: str = ""
+}
 
 /// What to do about it, for the person who decides.
 pub fn Offer.advice(o: Offer) -> str {
+    if !o.refusal.is_empty() {
+        return "Adding `${o.dep}` to ${o.manifest} was tried, and Blood refused it: ${o.refusal}. If the two packages need each other, move the shared code to a package that both can list."
+    }
     "Add `${o.dep}` to `${o.missing.list()}` in ${o.manifest}. This line was tried and it clears the problem. It lets `${o.missing.name}` use what the line names, and Blood wants a person to approve that, so it was not added for you."
 }
 
@@ -106,6 +116,12 @@ pub fn wanted_dep(output: str, name: str) -> Option<str> {
         if line.starts_with(start) && line.ends_with("}") { return .Some(line[10..].clone()) }
     }
     .None
+}
+
+/// What Blood says when two packages would depend on each other.
+pub fn cycle_in(output: str) -> Option<str> {
+    let at = std.text.find_from(output, "dependency cycle", 0) catch { std.NotFound => return .None }
+    .Some(output[at..].clone().lines()[0].trim())
 }
 
 /// The permissions that `manifest` already grants `name` through another package, and `manifest` without that grant.
@@ -207,7 +223,10 @@ priv fn declare(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<
             }
             .Refused(why) => {
                 restore(dir, originals)?
-                let .Some(wanted) = wanted_dep(why, m.name) else { continue }
+                let .Some(wanted) = wanted_dep(why, m.name) else {
+                    if cycle_in(why) is .Some(refusal) { offers.push(Offer { missing: m.clone(), manifest: manifest.clone(), dep, refusal }) }
+                    continue
+                }
                 let .Some(asked) = with_dep(before, m.list(), wanted) else { continue }
                 std.sys.write_text(std.path.join(dir, manifest), asked)?
                 let second = try_manifest(dir, version, m, locked) catch { e => { restore(dir, originals)?; fail e } }
