@@ -199,8 +199,5 @@ footer a:not(:hover) { color: var(--bone); }
   @keyframes beat { from { stroke-dashoffset: 1; } }
   @keyframes settle { from { opacity: 0; } }
 }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  a, button { transition: none; }
-  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
-}
+/* Fades between colors and between pages stay, because nothing in them moves. */
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
