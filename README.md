@@ -83,8 +83,9 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
 }
 ```
 
-`pins` lists tracked files anywhere in the repository that still name the old version or its commit, with
-scripts and settings before prose. It is filled by the run that moves the project, along with `release`.
+`pins` lists tracked files anywhere in the repository that still name the old version, its commit or a
+checksum of its downloads: scripts and settings first, then Blood code, then prose. It is filled by the run
+that moves the project, along with `release`.
 
 `bloodbump status --json` prints `pinned`, `latest`, `current` and `next`. It exits with 0 when the
 project is current, 1 when a newer version exists and 2 when it can't tell.

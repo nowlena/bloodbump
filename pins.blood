@@ -4,7 +4,7 @@ namespace bloodbump
 @derive(Eq, Show)
 pub struct Tag { pub version: str, pub commit: str }
 
-/// A place outside the manifest that names the old Blood version or its commit.
+/// A place outside the manifest that names the old Blood version, its commit or a checksum of its downloads.
 @derive(std.Json, Eq, Show)
 pub struct Pin {
     /// Path from the top of the Git repository.
@@ -68,26 +68,39 @@ pub fn Archive.parse_all(text: str) -> Vec<Archive> {
     files
 }
 
+/// The compiler downloads of release `version`, or none when they can't be read.
+priv fn archives(version: str) -> Vec<Archive> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-fsSL", "--proto", "=https", "--max-time", "30", "$REPOSITORY/releases/download/v$version/SHA256SUMS.txt"]
+    let answer = std.sys.Process.run_status(cmd)?
+    if answer.status is .Code(0) { Archive.parse_all(answer.stdout) } else { [] }
+}
+
+/// What only release `version` has: the start of its commit, and the checksums of its downloads.
+pub fn marks(tags: Vec<Tag>, version: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let commit = commit_of(tags, version)
+    let found: Vec<str> = if commit.len() == 40 { [commit[..7].clone()] } else { [] }
+    for a in archives(version)? { found.push(a.sha256.clone()) }
+    found
+}
+
 /// Facts about release `version`. Anything that can't be read is left empty.
 pub fn target(tags: Vec<Tag>, version: str) -> Target needs { std.sys.Process } fails { std.sys.IoError } {
-    let sums = std.sys.command("curl")
-    sums.args = ["-fsSL", "--proto", "=https", "--max-time", "30", "$REPOSITORY/releases/download/v$version/SHA256SUMS.txt"]
-    let listed = std.sys.Process.run_status(sums)?
     let probe = std.sys.Process.run_status(blood(".", version, ["--version"]))?
     Target {
         commit: commit_of(tags, version),
         build: if probe.status is .Code(0) { probe.stdout.trim() } else { "" },
-        files: if listed.status is .Code(0) { Archive.parse_all(listed.stdout) } else { [] },
+        files: archives(version)?,
     }
 }
 
-/// Lines in the whole repository that hold something shaped like a version, or `commit`.
+/// Lines in the whole repository that hold something shaped like a version, or one of `marks`.
 ///
 /// Changelogs are left out: they name old versions on purpose.
-pub fn version_lines(dir: str, commit: str) -> Vec<Pin> needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn version_lines(dir: str, marks: Vec<str>) -> Vec<Pin> needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("git")
     cmd.args = ["-c", "core.quotepath=off", "grep", "-nIE", "--full-name", "-e", "[0-9]+\\.[0-9]+\\.[0-9]+"]
-    if commit.len() == 40 { cmd.args.push("-e"); cmd.args.push(commit[..7].clone()) }
+    for m in marks { cmd.args.push("-e"); cmd.args.push(m.clone()) }
     for word in ["--", ":/", ":(top,exclude,icase)*changelog*", ":(top,exclude)*.svg"] { cmd.args.push(word.clone()) }
     cmd.cwd = dir.clone()
     let answer = std.sys.Process.run_status(cmd)?
@@ -132,6 +145,12 @@ priv fn base_name(file: str) -> str { let parts = file.split("/"); parts[parts.l
 
 priv fn is_prose(file: str) -> bool { file.ends_with(".md") || file.ends_with(".mdx") || file.ends_with(".txt") }
 
+/// Whether a file can choose the Blood version. Notes and Blood code usually only mention it.
+pub fn is_setting(file: str) -> bool {
+    let name = base_name(file)
+    !is_prose(file) && (!file.ends_with(".blood") || name == "package.blood" || name == "workspace.blood")
+}
+
 /// The version a project works on, going by its scripts and CI files: the release named on most lines.
 ///
 /// A `.blood-version` file settles it. This is a guess, so the caller must check that the project passes on it.
@@ -150,15 +169,17 @@ pub fn likely_version(lines: Vec<Pin>, tags: Vec<Tag>) -> Option<str> {
     if best.is_empty() { .None } else { .Some(best) }
 }
 
-/// Every place that still names `version` or its commit, with settings before prose.
-pub fn stale_pins(lines: Vec<Pin>, version: str, commit: str) -> Vec<Pin> {
+/// Every place that still names `version` or holds one of its `marks`: settings first, then code, then prose.
+pub fn stale_pins(lines: Vec<Pin>, version: str, marks: Vec<str>) -> Vec<Pin> {
     let settings: Vec<Pin> = []
+    let code: Vec<Pin> = []
     let prose: Vec<Pin> = []
     for pin in lines {
-        let named = (names_version(pin.text, version) && is_about_blood(pin)) || (commit.len() == 40 && pin.text.contains(commit[..7].clone()))
+        let named = (names_version(pin.text, version) && is_about_blood(pin)) || marks.any({ m => pin.text.contains(m) })
         if !named { continue }
-        if is_prose(pin.file) { prose.push(pin.clone()) } else { settings.push(pin.clone()) }
+        if is_prose(pin.file) { prose.push(pin.clone()) } else if is_setting(pin.file) { settings.push(pin.clone()) } else { code.push(pin.clone()) }
     }
+    settings.append_move(move code)
     settings.append_move(move prose)
     settings
 }

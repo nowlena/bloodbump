@@ -35,7 +35,7 @@ pub struct Upgrade {
     pub test_output: str = ""
     /// Path to Blood's own release notes for the new version, on this machine.
     pub notes: str = ""
-    /// Tracked files that still name the old version, such as CI and setup scripts.
+    /// Tracked files that still name the old version or its checksums, such as CI and setup scripts.
     pub pins: Vec<Pin> = []
     /// Packages of Blood's own that the project must now copy too.
     pub packages: Vec<str> = []
@@ -147,7 +147,7 @@ pub fn unknown_version(newest: str) -> Refusal {
 
 /// The version a project works on when its manifest pins none, going by its scripts and CI files.
 pub fn guessed(dir: str) -> Option<str> needs { std.sys.Process } fails { std.sys.IoError } {
-    likely_version(version_lines(dir, "")?, releases()?)
+    likely_version(version_lines(dir, [])?, releases()?)
 }
 
 /// The newest stable version, from the address Blood's own updater reads.
@@ -219,11 +219,11 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
 /// Only the project's script knows how it makes them, and other people's scripts are never run.
 priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade needs { std.sys.Process } fails { std.sys.IoError } {
     let tags = releases()?
-    let commit = commit_of(tags, from)
+    let old = marks(tags, from)?
     let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
     Upgrade {
         status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
-        pins: stale_pins(version_lines(dir, commit)?, from, commit), release: target(tags, to)?,
+        pins: stale_pins(version_lines(dir, old)?, from, old), release: target(tags, to)?,
         next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.",
     }
 }
@@ -250,8 +250,8 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     }
     if from != to {
         let tags = releases()?
-        let commit = commit_of(tags, from)
-        result.pins = stale_pins(version_lines(dir, commit)?, from, commit)
+        let old = marks(tags, from)?
+        result.pins = stale_pins(version_lines(dir, old)?, from, old)
         if result.pins.len() > 0 {
             result.release = target(tags, to)?
             result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff` and commit them."

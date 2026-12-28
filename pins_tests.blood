@@ -31,13 +31,15 @@ test "the version is found in scripts and CI, not in prose or other programs" {
     assert likely_version([pin("ci.yml", "blood 0.0.23"), pin("bench/.blood-version", "0.0.19")], tags) == .Some("0.0.19")
 }
 
-test "places naming the old version or its commit are listed, settings first" {
+test "places naming the old version, its commit or a checksum are listed, settings first" {
     let commit = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
-    let lines: Vec<Pin> = [pin("README.md", "needs Blood 0.0.23"), pin("ci.yml", "BLOOD_SHA: $commit"), pin("ci.yml", "node 0.0.23"), pin("vendor.lock", "f3fc22c")]
-    let found = stale_pins(lines, "0.0.23", commit)
-    assert found.len() == 3
+    let lines: Vec<Pin> = [pin("README.md", "needs Blood 0.0.23"), pin("ci.yml", "BLOOD_SHA: $commit"), pin("ci.yml", "node 0.0.23"), pin("vendor.lock", "f3fc22c"),
+        pin("setup.sh", "EXPECTED=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"), pin("setup.sh", "OTHER=11bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a")]
+    let found = stale_pins(lines, "0.0.23", ["f3fc22c", "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"])
+    assert found.len() == 4
     assert found[0].text.contains(commit)
-    assert found[2].file == "README.md"
+    assert found[2].text.starts_with("EXPECTED=")
+    assert found[3].file == "README.md"
 }
 
 test "a git grep answer becomes a place" {
