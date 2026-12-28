@@ -72,3 +72,8 @@ test "two packages that would need each other get advice that says so" {
     let advice = Offer { missing, manifest: "a/package.blood", dep: "Dep { name: \"b\" }", refusal }.advice()
     assert advice.contains("Blood refused it: dependency cycle") && !advice.contains("clears the problem")
 }
+
+test "a package is told apart from what is in it" {
+    assert package_of("otel.http.Config.new") == "otel.http" && package_of("otel.http.send") == "otel.http"
+    assert package_of("http.Client") == "http" && package_of("send").is_empty()
+}

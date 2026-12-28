@@ -307,6 +307,29 @@ priv fn as_it_is_now(p: Pin, before: Vec<(str, str)>, now: Vec<(str, str)>) -> P
     p.clone()
 }
 
+/// Moves the packages, and takes out any that the new version no longer has.
+priv fn update_packages(dir: str, to: str, mut repairs: Vec<Repair>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
+    let gone: Vec<str> = []
+    loop {
+        let why = try { run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?; return } catch {
+            Refusal { why, .. } => why
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
+        let .Some(name) = deleted_package(why) else { fail Refusal { why } }
+        if gone.contains(name) { fail Refusal { why: "Blood $to no longer has the package `$name`, and it could not be taken out of the project. Remove it from package.blood by hand, and what uses it." } }
+        gone.push(name.clone())
+        std.sys.Stdio.eprintln("taking out $name, which $to no longer has")
+        for (file, text) in project_files(dir)? {
+            if !is_manifest(file) { continue }
+            let (after, entries) = without_package(text, name)
+            if entries.is_empty() { continue }
+            std.sys.write_text(std.path.join(dir, file), after)?
+            for e in entries { repairs.push(Repair { file: file.clone(), line: line_of(text, e), kind: "dependency", before: e.clone(), after: "" }) }
+        }
+    }
+}
+
 /// Everything that moves the project and repairs it.
 priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
@@ -317,10 +340,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     let Before { files, repairs, tested: earlier, strays } = start
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
-        run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update") catch {
-            Refusal { why, .. } => fail Refusal { why: explain_deleted(why, to) ?? why }
-            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
-        }
+        update_packages(dir, to, mut repairs)?
         let before = sources(dir)?
         // It changes nothing when the new version can't read one of the files. The check then says which.
         run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite") catch {
@@ -337,7 +357,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers, mut limited)? }
     let rules = if left.is_empty() { "" } else { release_rules("0.0.0", to)? }
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules), Rename.parse_all(rules)), repairs, rewritten,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules), Rename.parse_all(rules), locked_packages(dir)?), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
         warnings: warnings_for(dir, from, to, files)?, tests_before: earlier.public_state(),
     }
@@ -497,11 +517,11 @@ priv fn run_step(cmd: std.sys.Command, name: str) needs { std.sys.Process } fail
     if !(answer.status is .Code(0)) { fail step_failed(name, answer) }
 }
 
-/// What to do when a release no longer has one of Blood's packages, or none when `why` is about something else.
-pub fn explain_deleted(why: str, to: str) -> Option<str> {
+/// The package that a release no longer has, or none when `why` is about something else.
+pub fn deleted_package(why: str) -> Option<str> {
     let said = std.text.split_once(why, "official package '") catch { std.NotFound => return .None }
     let name = std.text.split_once(said.after, "' not found in workspace.blood") catch { std.NotFound => return .None }
-    .Some("Blood $to no longer has the package `${name.before}`. Search ${notes(to)} and the `.blood` files beside it for what replaces it. Then remove it from `deps` in each package.blood that lists it, change the code that uses it, and run this again.")
+    .Some(name.before)
 }
 
 priv fn step_failed(name: str, answer: std.sys.Output) -> Refusal {
@@ -706,10 +726,28 @@ pub fn is_inside(file: str) -> bool {
     !file.split("/").any({ part => part == ".." })
 }
 
+/// The package that a problem can't find, when Blood has notes on what was in it and `lock` no longer lists it.
+priv fn gone_package(p: Problem, notes: Vec<Note>, lock: str) -> Option<str> {
+    if p.code != "unbound_name" { return .None }
+    // Blood's own words about one name say more than this would, and a type is not a package.
+    let name = p.message.clone()
+    if name.contains(" ") || package_of("$name.X") != name || lock.contains("name: \"$name\"") || !notes.any({ n => n.symbol.starts_with("$name.") }) { .None } else { .Some(name) }
+}
+
+/// The text of package.lock, or nothing when there is none.
+priv fn locked_packages(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = std.path.join(dir, "package.lock")
+    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+}
+
 /// `all` with what Blood says about the name each one trips over, unless the compiler said it already.
-pub fn with_notes(all: Vec<Problem>, notes: Vec<Note>, rules: Vec<Rename>) -> Vec<Problem> {
+pub fn with_notes(all: Vec<Problem>, notes: Vec<Note>, rules: Vec<Rename>, lock: str) -> Vec<Problem> {
     let out: Vec<Problem> = []
     for p in all {
+        if gone_package(p, notes, lock) is .Some(name) {
+            out.push(Problem { advice: "Blood moved or deleted all of `$name`. To see what replaces each name, if anything does, search the `to-*.blood` files beside the file in `notes` for `$name`.", ..p.clone() })
+            continue
+        }
         let method = Note.for_method(p.message, notes, rules)
         let note = if method.is_some() { method } else { Note.for_problem(p.detail, notes) }
         if note is .Some(n) && !p.message.contains(n.message) { out.push(Problem { advice: "Blood's own note on `${n.symbol}`: ${n.message}. ${p.advice}", ..p.clone() }) } else { out.push(p.clone()) }
@@ -796,7 +834,8 @@ pub fn Upgrade.text(u: Upgrade) -> str {
         out.push("\nFixed for you: ${counted(u.repairs.len(), "line")}\n")
         for r in u.repairs.slice(0, std.num.min(u.repairs.len(), SHOWN)) {
             let old = if r.before.is_empty() { "" } else { "    - ${r.before}\n" }
-            out.push("  ${r.file}:${r.line}\n$old    + ${r.after}\n")
+            let new = if r.after.is_empty() { "" } else { "    + ${r.after}\n" }
+            out.push("  ${r.file}:${r.line}\n$old$new")
         }
         if u.repairs.len() > SHOWN { out.push("  and ${u.repairs.len() - SHOWN} more, shown by `git diff`\n") }
         let copies = u.repairs.filter({ r => r.kind == "clone" }).len()

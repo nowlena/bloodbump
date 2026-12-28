@@ -147,6 +147,12 @@ test "a program that lost its root gets the same advice however Blood words it" 
     assert !advice(elsewhere).contains("new package")
 }
 
+test "a package that Blood deleted is named" {
+    let said = "`blood pkg update` failed: pkg: official package 'ui.inbox' not found in workspace.blood of fetched repository"
+    assert deleted_package(said) == .Some("ui.inbox")
+    assert deleted_package("`blood pkg update` failed: no network").is_none()
+}
+
 test "tests that fail are blamed on the upgrade only when they passed before it" {
     assert blame("passed", "0.0.25", "0.0.26").contains("moving to 0.0.26 changed what the code does")
     assert blame("failed", "0.0.25", "0.0.26").contains("They also failed on 0.0.25")
@@ -185,8 +191,11 @@ test "one of two problems on a line can be fixed at a time" {
     assert !improves([p.clone()], [q.clone()], p.fault, 3)
 }
 
-test "a package that Blood deleted is named, with what to do" {
-    let said = "`blood pkg update` failed: pkg: official package 'ui.inbox' not found in workspace.blood of fetched repository"
-    assert explain_deleted(said, "0.0.26") is .Some(text) && text.contains("no longer has the package `ui.inbox`")
-    assert explain_deleted("`blood pkg update` failed: no network", "0.0.26").is_none()
+test "a name from a package that is gone says where its parts went" {
+    let notes: Vec<Note> = [Note { symbol: "log.otlp.Config", message: "split" }]
+    let lost = Problem { code: "unbound_name", file: "a.blood", line: 1, message: "log.otlp", advice: "", detail: "" }
+    assert with_notes([lost.clone()], notes, [], "")[0].advice.contains("all of `log.otlp`")
+    assert with_notes([Problem { message: "log.other", ..lost.clone() }], notes, [], "")[0].advice.is_empty()
+    // The project still has the package, so only a part of it can be gone.
+    assert with_notes([lost.clone()], notes, [], "name: \"log.otlp\"")[0].advice.is_empty()
 }

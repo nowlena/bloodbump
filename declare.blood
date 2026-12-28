@@ -146,6 +146,31 @@ pub fn without_grant(manifest: str, name: str) -> Option<(str, str)> {
     found
 }
 
+/// `manifest` without package `name` and without the grants for what it pulled in, and what was taken out.
+///
+/// For a package that no longer exists. A grant through it is void, so nothing that still works is lost.
+pub fn without_package(manifest: str, name: str) -> (str, Vec<str>) {
+    let text = manifest.clone()
+    let gone: Vec<str> = []
+    for kind in ["Dep {", "Grant {"] {
+        let from: u64 = 0
+        loop {
+            let code = only_code(text)
+            let start = std.text.find_from(code, kind, from) catch { std.NotFound => break }
+            let end = after_value(code, start + kind.len())
+            let entry = text[start..end].clone()
+            let about = if kind == "Dep {" { entry.contains("name: \"$name\"") } else { entry.split("]")[0].contains("\"$name\"") }
+            if about {
+                gone.push(entry)
+                text = without_entry(text, start, end)
+                from = start
+            }
+            else { from = end }
+        }
+    }
+    (text, gone)
+}
+
 /// `text` without the list entry between two places, and without its line when nothing else is on it.
 priv fn without_entry(text: str, start: u64, end: u64) -> str {
     let (head, tail) = (text[..start].clone(), text[end..].clone())
@@ -241,4 +266,11 @@ priv fn declare(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<
 priv fn line_of(text: str, part: str) -> u64 {
     let lines = text.split("\n")
     (lines.find_index({ l => l.contains(part) }) ?? 0) + 1
+}
+
+/// The package that holds `symbol`: `otel.http` for both `otel.http.Config.new` and `otel.http.send`.
+pub fn package_of(symbol: str) -> str {
+    let parts = symbol.split(".")
+    let end = parts.find_index({ p => !p.is_empty() && p.byte(0) >= 'A' && p.byte(0) <= 'Z' }) ?? (parts.len() - 1)
+    std.text.join(parts.slice(0, end), ".")
 }

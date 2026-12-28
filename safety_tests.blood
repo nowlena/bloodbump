@@ -43,6 +43,14 @@ test "places in other projects are not this project's to change" {
     assert about_others(["two"], "0.0.25").contains("`two`") && about_others([], "0.0.25").is_empty()
 }
 
+test "a package that no longer exists is taken out with its grants" {
+    let text = "Package {\n    deps: [Dep { name: \"log.otlp\", source: .Blood, caps: [.Net] }, Dep { name: \"log\" }]\n    grants: [\n        Grant { via: [\"log.otlp\", \"http\"], caps: [.Net] }\n        Grant { via: [\"log\", \"tls\"], caps: [.Fs] }\n    ]\n}"
+    let (after, gone) = without_package(text, "log.otlp")
+    assert after == "Package {\n    deps: [Dep { name: \"log\" }]\n    grants: [\n        Grant { via: [\"log\", \"tls\"], caps: [.Fs] }\n    ]\n}"
+    assert gone.len() == 2
+    assert without_package(text, "otlp") == (text.clone(), [])
+}
+
 test "a project below that is not a member keeps its files to itself" {
     let files: Vec<str> = ["a.blood", "package.blood", "lib/b.blood", "site/package.blood", "site/c.blood", ".blood/d.blood"]
     assert own_files(files, "") == ["a.blood", "package.blood", "lib/b.blood"]
