@@ -176,6 +176,15 @@ test "a person sees what works differently, and which lines copy" {
     assert !text.contains("`warnings`")
 }
 
+priv fn on_line_3(message: str) -> Complaint { Complaint { fault: Fault { code: "view_escapes", message: message.clone(), owner: "a.f", file: "a.blood", line: 3 }, text: "" } }
+
+test "one of two problems on a line can be fixed at a time" {
+    let (p, q) = (on_line_3("p"), on_line_3("q"))
+    assert improves([p.clone(), q.clone()], [q.clone()], p.fault, 3)
+    assert !improves([p.clone(), q.clone()], [p.clone(), q.clone()], p.fault, 3)
+    assert !improves([p.clone()], [q.clone()], p.fault, 3)
+}
+
 test "a package that Blood deleted is named, with what to do" {
     let said = "`blood pkg update` failed: pkg: official package 'ui.inbox' not found in workspace.blood of fetched repository"
     assert explain_deleted(said, "0.0.26") is .Some(text) && text.contains("no longer has the package `ui.inbox`")

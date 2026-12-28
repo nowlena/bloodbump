@@ -514,11 +514,16 @@ priv fn check(dir: str, version: str) -> Vec<Complaint> needs { std.sys.Process 
 }
 
 /// Whether checking `target`'s file alone still refuses that place. A file that can't be checked alone doesn't rule an edit out.
-priv fn still_wrong(dir: str, version: str, target: Fault, line: u64) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn still_wrong(dir: str, version: str, before: Vec<Complaint>, target: Fault, line: u64) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
     let answer = std.sys.Process.run_status(blood(dir, version, ["check", "--json", "--all-errors", target.file.clone()]))?
     let read: Option<Vec<Complaint>> = try read_check(answer.stdout)
     let .Some(now) = read else { return false }
-    now.any({ c => c.fault == target || (c.fault.file == target.file && c.fault.line == line) })
+    count_at(now, target, line) >= std.num.max(count_at(before, target, line), 1)
+}
+
+/// How many complaints are `target` itself or on the line being edited. One line can hold several.
+priv fn count_at(all: Vec<Complaint>, target: Fault, line: u64) -> u64 {
+    all.filter({ c => c.fault == target || (c.fault.file == target.file && c.fault.line == line) }).len()
 }
 
 /// Reads `blood check --json`. A failure that names no code is not something an edit can fix.
@@ -569,7 +574,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
                 if solved || spent >= REPAIR_CHECKS || tries >= REPAIR_TRIES { break }
                 std.sys.write_text(path, with_line(original, spot.line, candidate))?
                 tries += 1
-                let wrong = still_wrong(dir, version, target, spot.line) catch {
+                let wrong = still_wrong(dir, version, left, target, spot.line) catch {
                     e => { std.sys.write_text(path, original)?; fail e }
                 }
                 if wrong { continue }
@@ -678,9 +683,9 @@ pub fn is_under(file: str, folders: Vec<str>) -> bool { folders.any({ f => file.
 ///
 /// Problems that appear in other files were hidden behind this one, so they don't count against it.
 pub fn improves(before: Vec<Complaint>, after: Vec<Complaint>, target: Fault, line: u64) -> bool {
+    if count_at(after, target, line) >= std.num.max(count_at(before, target, line), 1) { return false }
     for c in after {
         let f = c.fault.clone()
-        if f == target || (f.file == target.file && f.line == line) { return false }
         let known = before.any({ b => b.fault == f })
         if !known && f.file == target.file && !may_need_clone(f.code) { return false }
     }
