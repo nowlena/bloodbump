@@ -337,7 +337,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers, mut limited)? }
     let rules = if left.is_empty() { "" } else { release_rules("0.0.0", to)? }
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules)), repairs, rewritten,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules), Rename.parse_all(rules)), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
         warnings: warnings_for(dir, from, to, files)?, tests_before: earlier.public_state(),
     }
@@ -703,10 +703,11 @@ pub fn is_inside(file: str) -> bool {
 }
 
 /// `all` with what Blood says about the name each one trips over, unless the compiler said it already.
-pub fn with_notes(all: Vec<Problem>, notes: Vec<Note>) -> Vec<Problem> {
+pub fn with_notes(all: Vec<Problem>, notes: Vec<Note>, rules: Vec<Rename>) -> Vec<Problem> {
     let out: Vec<Problem> = []
     for p in all {
-        let note = Note.for_problem(p.detail, notes)
+        let method = Note.for_method(p.message, notes, rules)
+        let note = if method.is_some() { method } else { Note.for_problem(p.detail, notes) }
         if note is .Some(n) && !p.message.contains(n.message) { out.push(Problem { advice: "Blood's own note on `${n.symbol}`: ${n.message}. ${p.advice}", ..p.clone() }) } else { out.push(p.clone()) }
     }
     out

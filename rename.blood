@@ -134,6 +134,21 @@ pub fn Note.parse_all(rules: str) -> Vec<Note> {
     found
 }
 
+/// The note about a method that is gone, going by the compiler's "no method `.insert` on `std.BitSet`".
+///
+/// The type may have been renamed since, and Blood's notes use the name it had.
+pub fn Note.for_method(message: str, notes: Vec<Note>, rules: Vec<Rename>) -> Option<Note> {
+    let parts = message.split("`")
+    if parts.len() < 5 || parts[0] != "no method " || parts[2] != " on " { return .None }
+    let owners: Vec<str> = [parts[3].split("<")[0].clone()]
+    for r in rules { if r.to == owners[0] { owners.push(r.from.clone()) } }
+    for o in owners {
+        let name = "$o${if parts[1].starts_with(".") { "" } else { "." }}${parts[1]}"
+        if notes.find({ n => n.symbol == name }) is .Some(note) { return .Some(note.clone()) }
+    }
+    .None
+}
+
 /// The note about the longest name that the refused line in `detail` uses.
 pub fn Note.for_problem(detail: str, notes: Vec<Note>) -> Option<Note> {
     let code = ""

@@ -61,3 +61,11 @@ test "names in comments and texts are left alone" {
     assert rule.apply("bitmap.Dense.new() // bitmap.Dense") == "std.BitSet.new() // bitmap.Dense"
     assert rule.apply("\"bitmap.Dense $${bitmap.Dense.name()}\"") == "\"bitmap.Dense $${std.BitSet.name()}\""
 }
+
+test "a method that is gone gets the note Blood wrote for the type's old name" {
+    let notes: Vec<Note> = [Note { symbol: "bitmap.Dense.insert", message: "use std.BitSet.set" }]
+    let rules: Vec<Rename> = [Rename { from: "bitmap.Dense", to: "std.BitSet" }]
+    assert Note.for_method("no method `.insert` on `std.BitSet`", notes, rules) == .Some(notes[0].clone())
+    assert Note.for_method("no method `.insert` on `std.BitSet`", notes, []).is_none()
+    assert Note.for_method("expected `u64`, found `str`", notes, rules).is_none()
+}
