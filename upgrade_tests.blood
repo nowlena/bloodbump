@@ -154,12 +154,22 @@ test "tests that fail are blamed on the upgrade only when they passed before it"
     assert blame("not_run", "0.0.26", "0.0.26").contains("`tests_before`")
 }
 
-test "a person sees which lines copy" {
+test "what later runs won't list again is said while there is more to do" {
+    let u = Upgrade { status: "needs_edits", from: "0.0.25", to: "0.0.26", next: "", pins: [Pin { file: "ci.yml", line: 1, text: "0.0.25" }], warnings: [Warning { message: "m", places: [] }] }
+    assert reminder(u, "0.0.26").contains("`pins`") && reminder(u, "0.0.26").contains("`warnings`")
+    assert reminder(Upgrade { pins: [], warnings: [], ..u.clone() }, "0.0.26").is_empty()
+}
+
+test "a person sees what works differently, and which lines copy" {
     let u = Upgrade {
-        status: "passes", from: "0.0.25", to: "0.0.26", next: "",
+        status: "passes", from: "0.0.25", to: "0.0.26", next: "Act on each entry in `warnings`.",
         repairs: [Repair { file: "a.blood", line: 1, kind: "clone", before: "s", after: "s.clone()" }],
+        warnings: [Warning { message: "It gives other numbers.", places: [Pin { file: "h.blood", line: 7, text: "wyhash(x)" }] }],
     }
-    assert u.text().contains("1 line now copies a value")
+    let text = u.text()
+    assert text.contains("Compiles, but can work differently now:\n\nIt gives other numbers.\n  h.blood:7: wyhash(x)")
+    assert text.contains("1 line now copies a value")
+    assert !text.contains("`warnings`")
 }
 
 test "a package that Blood deleted is named, with what to do" {

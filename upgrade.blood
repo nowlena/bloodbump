@@ -36,6 +36,8 @@ pub struct Upgrade {
     pub next: str
     pub problems: Vec<Problem> = []
     pub repairs: Vec<Repair> = []
+    /// Code that compiles and works differently on the new version. Only the run that moves the project knows.
+    pub warnings: Vec<Warning> = []
     /// Lines of code that `blood rewrite` changed before `repairs` were made.
     pub rewritten: u64 = 0
     /// `passed`, `failed`, `not_run`, or `none` when the project has no tests.
@@ -211,6 +213,8 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
 
 /// What is known about a project before it moves.
 struct Before {
+    /// Its code, with the names things had.
+    files: Vec<(str, str)>
     tested: Tested = Tested { state: "not_run", output: "" }
     /// Files that running the tests changed.
     strays: Vec<str> = []
@@ -221,7 +225,7 @@ priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     if from == to {
         install(to)?
         fetch(dir, to)?
-        return finish(dir, from, to, run_tests, Before {})?
+        return finish(dir, from, to, run_tests, Before { files: sources(dir)? })?
     }
     install(from)?
     install(to)?
@@ -234,7 +238,7 @@ priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
             next: "The project does not pass `blood check` on $from, so the upgrade was not started and nothing was changed. Fix these problems first, then run this again.",
         }
     }
-    let start = Before {}
+    let start = Before { files: sources(dir)? }
     // Only now can anything be learned from the old version.
     if run_tests {
         std.sys.Stdio.eprintln("testing on $from")
@@ -253,12 +257,14 @@ priv fn needs_packages(dir: str, from: str, to: str, copies: Copies, start: Befo
     let tags = releases()?
     let old = marks(tags, from)?
     let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
+    let warnings = warnings_for(dir, from, to, start.files)?
+    let keep = if warnings.is_empty() { "" } else { " Keep `warnings` too. That code compiles and can work differently on $to, and later runs may not list it." }
     let pins = stale_pins(version_lines(dir, old)?, from, old)
     let others = other_projects(dir, mut pins)?
     Upgrade {
         status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
-        pins, release: target(tags, to)?, tests_before: start.tested.public_state(),
-        next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.${about_others(others, from)}",
+        pins, release: target(tags, to)?, warnings, tests_before: start.tested.public_state(),
+        next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.$keep${about_others(others, from)}",
     }
 }
 
@@ -275,6 +281,29 @@ pub fn about_others(folders: Vec<str>, from: str) -> str {
     " This repository also holds other Blood projects that pin $from: ${shortened(["`$f`" for f in folders], 12)}. Don't change their version by hand. Upgrade each with its own run, using `--dir`."
 }
 
+/// Everything the project uses that changed without an error on the way to `to`. `before` is its code before the move.
+priv fn warnings_for(dir: str, from: str, to: str, before: Vec<(str, str)>) -> Vec<Warning>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let now = sources(dir)?
+    let found: Vec<Warning> = []
+    if from == to { return found }
+    for w in silent_changes(before, from, to, Note.parse_all(release_rules(from, to)?)) {
+        found.push(Warning { message: w.message.clone(), places: [as_it_is_now(p, before, now) for p in w.places] })
+    }
+    found
+}
+
+/// The same place with today's text. Renames keep every line where it was.
+priv fn as_it_is_now(p: Pin, before: Vec<(str, str)>, now: Vec<(str, str)>) -> Pin {
+    let old = before.find({ f => f.0 == p.file })
+    let new = now.find({ f => f.0 == p.file })
+    if old is .Some(o) && new is .Some(n) {
+        let lines = n.1.lines()
+        if lines.len() == o.1.lines().len() && p.line <= lines.len() { return Pin { text: lines[p.line - 1].trim(), ..p.clone() } }
+    }
+    p.clone()
+}
+
 /// Everything that moves the project and repairs it.
 priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
@@ -282,7 +311,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     // A project that pins its version elsewhere keeps doing so, so a second run must name the version.
     let again = if had_pin { "run the same command again" } else { "run `bloodbump upgrade --from $to --to $to`" }
     let rewritten: u64 = 0
-    let Before { tested: earlier, strays } = start
+    let Before { files, tested: earlier, strays } = start
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
         run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update") catch {
@@ -303,13 +332,14 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     let repairs: Vec<Repair> = []
     let offers: Vec<Offer> = []
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
-    let rules = if left.is_empty() { "" } else { release_rules(to)? }
+    let rules = if left.is_empty() { "" } else { release_rules("0.0.0", to)? }
     let result = Upgrade {
         status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules)), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
-        tests_before: earlier.public_state(),
+        warnings: warnings_for(dir, from, to, files)?, tests_before: earlier.public_state(),
     }
-    if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
+    if result.warnings.len() > 0 { result.next = "Act on each entry in `warnings`. Then review the changes with `git diff`, then commit them." }
+    if from == to && result.repairs.is_empty() && result.warnings.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
     let others = ""
     if from != to {
         let tags = releases()?
@@ -321,9 +351,8 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
             result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then ${lowered(result.next)}"
         }
     }
-    let moves = if result.pins.any({ p => is_setting(p.file) }) { " Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again." } else { "" }
     // Only the run that moves the project knows these, so an agent that has more to do first must not lose them.
-    let keep = if from == to { "" } else { "$moves$others" }
+    let keep = if from == to { "" } else { "${reminder(result, to)}$others" }
     if result.problems.len() > 0 {
         result.status = "needs_edits"
         result.next = "Fix each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`.$keep"
@@ -354,12 +383,20 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     result
 }
 
+/// What a later run won't list again.
+pub fn reminder(u: Upgrade, to: str) -> str {
+    let out = ""
+    if u.pins.any({ p => is_setting(p.file) }) { out.push(" Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again.") }
+    if u.warnings.len() > 0 { out.push(" Keep `warnings` too. That code compiles and can work differently now, and later runs may not list it.") }
+    out
+}
+
 /// Where to look when tests fail on the new version, going by how they went on the old one.
 pub fn blame(earlier: str, from: str, to: str) -> str {
-    let look = "start with the files in `repairs`"
+    let look = "start with `warnings`, then the files in `repairs`"
     if earlier == "passed" { return "They passed on $from, so moving to $to changed what the code does. To find where, $look." }
     if earlier == "failed" { return "They also failed on $from, before anything was changed. Compare the two: `BLOOD_TOOLCHAIN=$from blood test` on the last commit shows the old failures. Fix what is new, or fix the old failures on $from first." }
-    if from == to { return "If they passed before the upgrade, which `tests_before` in its first run says, the new version changed what the code does. To find where, start with the `repairs` of that run." }
+    if from == to { return "If they passed before the upgrade, which `tests_before` in its first run says, the new version changed what the code does. To find where, start with `warnings` from that run, then its `repairs`." }
     "Check whether they passed on $from. If they did, $look."
 }
 
@@ -551,15 +588,16 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     left
 }
 
-/// Blood's own lists of names that moved or changed, from every release up to `version`.
-priv fn release_rules(version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+/// Blood's own lists of names that moved or changed, from every release after `from`, up to `version`.
+priv fn release_rules(from: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let found = ""
     let home = std.sys.command("sh")
     home.args = ["-c", "printf %s \"$$HOME\""]
     let folder = "${std.sys.Process.run_status(home)?.stdout}/.blood/toolchains/v$version/share/migrations"
     if !std.sys.Fs.exists(folder)? { return found }
     for entry in std.sys.Fs.list(folder)? {
-        if entry.name.starts_with("to-") && entry.name.ends_with(".blood") { found.push("${std.sys.Fs.read_text(std.path.join(folder, entry.name))?}\n") }
+        if !entry.name.starts_with("to-") || !entry.name.ends_with(".blood") { continue }
+        if crosses(from, version, entry.name[3..entry.name.len() - 6].clone()) { found.push("${std.sys.Fs.read_text(std.path.join(folder, entry.name))?}\n") }
     }
     found
 }
@@ -571,7 +609,7 @@ priv fn release_rules(version: str) -> str needs { std.sys.Fs, std.sys.Process }
 priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start.clone()
-    let rules = Rename.parse_all(release_rules(version)?)
+    let rules = Rename.parse_all(release_rules("0.0.0", version)?)
     // Fixing one place can reveal the next in the same file. Each round must change something to go on.
     for _round in 0..REPAIR_CHECKS {
         let edits: Vec<Edit> = []
@@ -742,6 +780,12 @@ pub fn Upgrade.text(u: Upgrade) -> str {
         let copies = u.repairs.filter({ r => r.kind == "clone" }).len()
         if copies > 0 { out.push("  ${counted(copies, "line")} now ${if copies == 1 { "copies" } else { "copy" }} a value with `.clone()`. Check any that run often or hold a lot of data.\n") }
     }
+    if u.warnings.len() > 0 { out.push("\nCompiles, but can work differently now:\n") }
+    for w in u.warnings {
+        out.push("\n${w.message}\n")
+        for p in w.places.slice(0, std.num.min(w.places.len(), SHOWN)) { out.push("  ${p.file}:${p.line}: ${p.text}\n") }
+        if w.places.len() > SHOWN { out.push("  and ${w.places.len() - SHOWN} more, listed by `--json`\n") }
+    }
     if u.problems.len() > 0 { out.push("\nLeft to fix: ${counted(u.problems.len(), "problem")}\n") }
     for p in u.problems {
         out.push("\n${p.detail}\n")
@@ -794,7 +838,11 @@ pub fn for_person(next: str) -> str {
         ("using `release`", "using the commit and checksums above"),
         ("the folders in `packages`", "the new packages above"),
         ("the files in `repairs`", "the lines fixed above"),
-        ("start with the `repairs` of that run", "start with the lines that run fixed"),
+        ("Act on each entry in `warnings`", "Check the code above that can work differently"),
+        ("act on each entry in `warnings`", "check the code above that can work differently"),
+        ("start with `warnings` from that run, then its `repairs`", "start with what that run said can work differently, then the lines it fixed"),
+        ("start with `warnings`", "start with what can work differently"),
+        ("Keep `warnings` too", "Keep the list of what can work differently"),
         ("which `tests_before` in its first run says", "which its first run says"),
         ("named in `message`", "named above"),
         ("the replacement in `message`", "the replacement named above"),

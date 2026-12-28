@@ -1,0 +1,67 @@
+namespace bloodbump
+
+test "a change is reported only to a project that uses it and passes that release" {
+    let files: Vec<(str, str)> = [("a.blood", "let a = 1\nlet db = kv.KvDb.open(dir)?\n// kv.KvDb is described here\nmy.kv.KvDb.open()\nkv.KvDbs.open()\n"), ("b.blood", "let a = 1\n")]
+    let found = silent_changes(files, "0.0.25", "0.0.26", [])
+    assert found.len() == 1
+    assert found[0].places == [Pin { file: "a.blood", line: 2, text: "let db = kv.KvDb.open(dir)?" }]
+    assert silent_changes(files, "0.0.26", "0.0.27", []).is_empty()
+    assert silent_changes(files, "0.0.24", "0.0.25", []).is_empty()
+    assert silent_changes(files, "0.0.23", "0.0.30", []).len() == 1
+}
+
+test "Blood's own notes are used when they are about what a name does" {
+    let files: Vec<(str, str)> = [("a.blood", "a.status(x)\na.gone(x)\na.bound(x)\n")]
+    let notes: Vec<Note> = [
+        Note { symbol: "a.status", message: "now returns .None for 0" },
+        Note { symbol: "a.gone", message: "removed; use a.other" },
+        Note { symbol: "a.bound", message: "now requires T: std.Storable" },
+        Note { symbol: "a.gone", message: "now rejects names that start with _" },
+    ]
+    let found = silent_changes(files, "0.0.25", "0.0.26", notes)
+    assert found.len() == 1
+    assert found[0].message.contains("a.status") && found[0].places[0].line == 1
+}
+
+test "a comment is cut off, but not a web address in text" {
+    assert only_code("a() // b") == "a()     "
+    assert only_code("a(\"https://x.y\")") == "a(\"           \")"
+}
+
+test "characters of several bytes are read past" {
+    assert only_code("a(\"é\") // ü") == "a(\"  \")      "
+}
+
+test "a method is found by its call, only beside its package" {
+    let notes: Vec<Note> = [Note { symbol: "http.ClientError.status", message: "now returns .None instead of .Some(0)" }]
+    let code = "fn f() { http.get() catch { e => e.status() } }"
+    let found = silent_changes([("a.blood", code), ("b.blood", "fn g(x: X) { x.status() }")], "0.0.25", "0.0.26", notes)
+    assert found.len() == 1 && found[0].places.len() == 1 && found[0].places[0].file == "a.blood"
+    assert found[0].message.contains("by the method's name alone")
+    assert method_of("std.hash.wyhash").is_none() && method_of("walk.RawWalk.new").is_none()
+    assert method_of("std.json.Pull.skip_value") == .Some(("std.json.", ".skip_value("))
+}
+
+test "a line is listed once, under the most exact note" {
+    let same = "leaving rw.next() still compiles"
+    let notes: Vec<Note> = [Note { symbol: "walk.RawWalk", message: same.clone() }, Note { symbol: "walk.RawWalk.new", message: same }]
+    let found = silent_changes([("a.blood", "let w = walk.RawWalk.new(o)")], "0.0.25", "0.0.26", notes)
+    assert found.len() == 1 && found[0].message.contains("`walk.RawWalk.new`")
+}
+
+test "only notes about what code does are passed on" {
+    for (message, behavior) in [
+        ("now returns .None instead of .Some(0)", true), ("now returns Option<u64>", false), ("now returns md.Bookmark", false),
+        ("now returns the required length", true), ("removed; use b", false), ("digests change on non-zero inputs", true),
+        ("now takes (a, b)", false), ("adds a field", false),
+    ] { assert is_about_behavior(Note { symbol: "a.b", message: message.clone() }) == behavior }
+}
+
+test "a call on a type is not taken for a method of the same name" {
+    let notes: Vec<Note> = [Note { symbol: "kv.SstBuilder.with_capacity", message: "now writes v4" }, Note { symbol: "kv.SstBuilder.open", message: "now writes v4" }]
+    let code = "let a = Vec.with_capacity(kv.size())\nlet b = Vec<u8>.with_capacity(1)\nlet c = kv.SstBuilder.with_capacity(1)\nx.open(1)\nALL.open(2)"
+    let found = silent_changes([("a.blood", code)], "0.0.25", "0.0.26", notes)
+    assert found.len() == 1
+    assert [p.line for p in found[0].places] == [3, 4, 5]
+    assert found[0].message.contains("`kv.SstBuilder.with_capacity`, `kv.SstBuilder.open`")
+}

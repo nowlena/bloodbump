@@ -30,7 +30,9 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
    the command `next` gives.
 6. If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the commit and
    checksums. Leave changelogs and other history alone, and recreate lock files with the tool that made them.
-7. Read the full `git diff` before committing. `repairs` lists only the edits this tool made in the latest
+7. Act on every entry in `warnings`, whatever the `status`. That code compiles and can work differently on the
+   new version. Keep the list: later runs may not repeat it.
+8. Read the full `git diff` before committing. `repairs` lists only the edits this tool made in the latest
    run, and `rewritten` counts the lines that `blood rewrite` changed before them. Look first at repairs whose
    `kind` is `clone`: each copies data, which matters in code that runs often.
 
@@ -73,6 +75,10 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
     "before": "let adjusted = Screen { scale: scale, ..s }",
     "after": "let adjusted = Screen { scale: scale, ..s.clone() }"
   }],
+  "warnings": [{
+    "message": "Since 0.0.26, `wyhash` gives different numbers for the same input. ...",
+    "places": [{ "file": "src/cache.blood", "line": 12, "text": "std.hash.wyhash(name, 0)" }]
+  }],
   "rewritten": 11,
   "tests": "not_run",
   "tests_before": "passed",
@@ -98,6 +104,11 @@ the old version, before anything was changed. Only the run that moves the projec
 | `dependency` | Listed a package in `package.blood` |
 | `bound` | Required `std.Storable` in generic code |
 | `clone` | Copied a value that is only borrowed |
+
+`warnings` holds changes that were seen to happen by running the same code on both versions, and Blood's own notes
+about names the project uses whose behavior changed. A method such as `error.status()` is found by its name in
+files that use its package, so some of those lines may call something else. The warning says when that is so.
+Blood's full list is in the file at `notes`.
 
 `pins` lists tracked files anywhere in the repository that still name the old version, its commit or a
 checksum of its downloads: scripts and settings first, then Blood code, then prose. It is filled by the run

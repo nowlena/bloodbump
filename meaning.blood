@@ -1,0 +1,122 @@
+namespace bloodbump
+
+/// Code that compiles on both versions and works differently on the new one, which no compiler error shows.
+@derive(std.Json, Eq, Show)
+pub struct Warning {
+    /// What changed, and what to do about it.
+    pub message: str
+    /// Where the project uses it.
+    pub places: Vec<Pin>
+}
+
+/// A silent change in a release. Each was seen to happen by running the same code on both versions.
+struct Change { since: str, names: Vec<str>, message: str }
+
+priv fn known_changes() -> Vec<Change> {
+    [
+        Change {
+            since: "0.0.24", names: ["config.parse_toml_config", "config.load_toml_file", ".with_toml_file(", ".with_toml_str("],
+            message: "Since 0.0.24, an array in a TOML layer replaces the whole array of the layer below. Before, the two were merged item by item, so items that only the lower layer had were kept. If you combine layers that hold arrays, check that the top one lists every item.",
+        },
+        Change {
+            since: "0.0.26", names: ["kv.KvDb", "kv.SstReader"],
+            message: "Since 0.0.26, `kv` can't read database files written by 0.0.25 or older, and fails with `Error.Corrupt`. Before you move a program that has saved data, export it with the old version and import it with the new one.",
+        },
+        Change {
+            since: "0.0.26", names: ["std.hash.wyhash", "std.hash.WyHash"],
+            message: "Since 0.0.26, `wyhash` gives different numbers for the same input. If any were saved, sent to another program or written into a test, compute them again.",
+        },
+    ]
+}
+
+/// Whether a project that moves from `from` to `to` meets what `since` changed.
+pub fn crosses(from: str, to: str, since: str) -> bool { is_newer(since, from) && !is_newer(since, to) }
+
+/// What `files` use that changed without an error between two versions.
+///
+/// `files` are the project before the move, because Blood's notes use the names things had then. `notes` are
+/// Blood's own, from the releases in between. A line is listed once, under the most exact note about it.
+pub fn silent_changes(files: Vec<(str, str)>, from: str, to: str, notes: Vec<Note>) -> Vec<Warning> {
+    let found: Vec<Warning> = []
+    let listed: Vec<Pin> = []
+    for c in known_changes() {
+        if !crosses(from, to, c.since) { continue }
+        let places = uses(files, c.names, "", listed)
+        if places.is_empty() { continue }
+        for p in places { listed.push(p.clone()) }
+        found.push(Warning { message: c.message.clone(), places })
+    }
+    let own = notes.filter({ n => is_about_behavior(n) })
+    own.sort_by_key({ n => 0xffff - n.symbol.len() })
+    // Blood repeats a note for each name it is about, so the same words become one warning.
+    let said: Vec<Said> = []
+    for n in own {
+        let places = uses(files, [n.symbol.clone()], "", listed)
+        for p in places { listed.push(p.clone()) }
+        let calls = if method_of(n.symbol) is .Some((package, call)) { uses(files, [call], package, listed) } else { [] }
+        for p in calls { listed.push(p.clone()) }
+        let guessed = !calls.is_empty()
+        places.append_move(calls)
+        if places.is_empty() { continue }
+        let at = said.find_index({ s => s.message == n.message }) ?? said.len()
+        if at == said.len() { said.push(Said { message: n.message.clone(), names: [], guessed: false, places: [] }) }
+        said[at].names.push("`${n.symbol}`")
+        said[at].guessed = said[at].guessed || guessed
+        said[at].places.append_move(places)
+    }
+    for s in said {
+        let guess = if s.guessed { " Some lines were found by the method's name alone, so check that they use this type." } else { "" }
+        found.push(Warning { message: "Blood's own note on ${std.text.join(s.names, ", ")}: ${s.message}.$guess", places: s.places.clone() })
+    }
+    found
+}
+
+/// One of Blood's notes, with every name it was given for and where the project uses them.
+struct Said { message: str, names: Vec<str>, guessed: bool, places: Vec<Pin> }
+
+/// Whether a note says that code which still compiles does something else now.
+///
+/// Most notes are about names, types and permissions, and the compiler refuses code that those break.
+pub fn is_about_behavior(n: Note) -> bool {
+    if !n.symbol.contains(".") { return false }
+    if n.message.contains("still compiles") { return true }
+    let refused: Vec<str> = ["now requires ", "now needs ", "now rejects ", "now refuses ", "now takes ", "now declares ", "removed", "replaced ", "renamed ", "moved ", "adds ", "if named directly", "variants changed", "use "]
+    if refused.any({ w => n.message.starts_with(w) }) { return false }
+    let said: Vec<str> = ["now always ", "now only ", "now omits ", "now fails with ", "now fail with ", "now encodes ", "now decodes ", "now materializes ", "now writes ", "digests change", "digests do not match", "change on "]
+    if said.any({ w => n.message.contains(w) }) { return true }
+    // `now returns .None` is another answer. `now returns Option<u64>` is another type.
+    let answer = std.text.split_once(n.message, "now returns ") catch { std.NotFound => return false }
+    let first = answer.after.split(" ")[0].clone()
+    !first.is_empty() && !(first.byte(0) >= 'A' && first.byte(0) <= 'Z') && !"([".contains(first[..1]) && !(first[1..].contains("."))
+}
+
+/// The package and the call in the name of a method: `http.` and `.status(` for `http.ClientError.status`.
+pub fn method_of(symbol: str) -> Option<(str, str)> {
+    let parts = symbol.split(".")
+    if parts.len() < 3 { return .None }
+    let (owner, name) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
+    let is_type = owner.byte(0) >= 'A' && owner.byte(0) <= 'Z'
+    // `new` and the like are called on the type, so the full name finds them.
+    if !is_type || name == "new" || !(name.byte(0) >= 'a' && name.byte(0) <= 'z') { return .None }
+    .Some(("${std.text.join(parts.slice(0, parts.len() - 2), ".")}.", ".$name("))
+}
+
+/// Lines of code that use one of `names`, in files that also use `beside`, without those in `skip`.
+priv fn uses(files: Vec<(str, str)>, names: Vec<str>, beside: str, skip: Vec<Pin>) -> Vec<Pin> {
+    let found: Vec<Pin> = []
+    for (file, text) in files {
+        // Most files use none of them, and this is much faster than reading each line.
+        if !names.any({ n => text.contains(n) }) { continue }
+        let code = only_code(text)
+        if !beside.is_empty() && !names_whole(code, beside) { continue }
+        let lines = text.lines()
+        let number: u64 = 0
+        for line in code.lines() {
+            number += 1
+            if !names.any({ n => names_whole(line, n) }) { continue }
+            let place = Pin { file: file.clone(), line: number, text: lines[number - 1].trim() }
+            if !skip.contains(place) { found.push(place) }
+        }
+    }
+    found
+}

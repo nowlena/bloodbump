@@ -32,6 +32,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `bounds.blood` | Adds the bound `std.Storable` to generic code, and to its callers |
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |
 | `rename.blood` | Applies Blood's own list of renames, and replaces removed syntax |
+| `meaning.blood` | Changes that compile and work differently: the `warnings` |
 | `code.blood` | Reads Blood code without its comments and texts. Every search in code goes through it |
 | `safety.blood` | The project's own files, and what a run that stopped left behind |
 | `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |
@@ -66,6 +67,7 @@ make it. GitHub checks them too, and pull request titles.
 - The JSON fields, status names and exit codes are what agents rely on. Change them only with the README and `site/pages.blood`.
 - Every stop must say what to do next and whether files changed.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
+- A change that compiles goes in `known_changes` only after running the same code on both versions shows it.
 - Never run code from a compared project. Only `blood check`, inside the sandbox.
 - Keep out personal data, local paths, tokens, and the names of projects a report covers. Only
   the projects in `site/upgraded.blood` are named.

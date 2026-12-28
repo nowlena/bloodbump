@@ -58,6 +58,7 @@ pub fn home(files: Files, r: Release) -> web.Document {
             v.dl { v =>
                 point("It finds your version", "Many projects name their Blood version only in a script or a CI file. Bloodbump reads it from there, then checks that the project really passes on it before changing anything.", mut v)
                 point("It lists every other place to update", "You get each file and line that still names the old version, with the new release's commit and checksums to paste in.", mut v)
+                point("It warns about quiet changes", "Some code still compiles and gives other answers. Bloodbump lists each place your project uses something like that.", mut v)
                 point("It handles copied packages", "If your project keeps its own copies of Blood's packages, it tells you which new ones the release needs.", mut v)
                 point("Your code stays with you", "It never commits, pushes or uploads anything. Undo an upgrade with Git.", mut v)
             }
