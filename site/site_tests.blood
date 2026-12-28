@@ -66,3 +66,16 @@ test "the list of releases links to each one" {
     let html = releases_page(Files { css: "/s.css", origin: "https://bloodbump.com" }, releases()).render()
     for r in releases() { assert html.contains("href=\"${r.path()}\"") }
 }
+
+test "each example accounts for every repair and has a page the list links to" {
+    let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
+    let list = examples_page(files).render()
+    for u in examples() {
+        let n: u64 = 0
+        for r in u.repairs { n += r.lines }
+        assert n == u.repaired && u.left.len() == u.by_hand
+        assert u.commit.len() == 40
+        assert list.contains("href=\"${u.path()}\"")
+        assert example_page(files, u).render().contains(u.commit)
+    }
+}

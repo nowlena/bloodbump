@@ -23,35 +23,44 @@ pub fn home(files: Files, r: Release) -> web.Document {
         }
         v.section { v =>
             v.class("wrap")
-            v.h2 { v =>
-                v.text("What ")
-                v.a(r.path()) { v => v.class("more"); v.text(r.version) }
-                v.text(" did to ${r.total()} public projects")
-            }
-            paragraph("Each one was compiled on ${r.compared_with} and then on ${r.version}.", mut v)
-            counts(r, mut v)
-            cause_table(r, mut v)
-            v.p { v => v.a(r.path()) { v => v.class("more"); v.text("See every cause with its fix") } }
+            v.h2 { v => v.text("Tested on 474,950 lines of real code") }
+            paragraph("Two well-known Blood projects, upgraded from start to finish. Each page shows what was repaired and what was left.", mut v)
+            cards("h3", mut v)
         }
         v.section { v =>
             v.class("band")
             v.div { v =>
-                v.class("wrap split")
-                v.div { v =>
-                    v.h2 { v => v.text("The compiler decides what stays") }
-                    paragraph("Bloodbump runs Blood's own rewrite first, then tries small edits where the compiler points. It keeps an edit only if the compiler then accepts it. If not, it puts the line back and leaves the problem for you, with advice.", mut v)
+                v.class("wrap")
+                v.h2 { v =>
+                    v.text("What ")
+                    v.a(r.path()) { v => v.class("more"); v.text(r.version) }
+                    v.text(" did to ${r.total()} public projects")
                 }
-                change(r.causes[0].examples[0], mut v)
+                paragraph("Each one was compiled on ${r.compared_with} and then on ${r.version}.", mut v)
+                counts(r, mut v)
+                cause_table(r, mut v)
+                v.p { v => v.a(r.path()) { v => v.class("more"); v.text("See every cause with its fix") }; v.text(" or "); v.a("/releases/") { v => v.class("more"); v.text("every release we checked") } }
             }
         }
         v.section { v =>
             v.class("wrap split")
+            v.div { v =>
+                v.h2 { v => v.text("The compiler decides what stays") }
+                paragraph("Bloodbump runs Blood's own rewrite first, then tries small edits where the compiler points. It keeps an edit only if the compiler then accepts it. If not, it puts the line back and leaves the problem for you, with advice.", mut v)
+            }
+            change(r.causes[0].examples[0], mut v)
+        }
+        v.section { v =>
+            v.class("wrap notes")
+            v.div { v =>
+            v.class("split")
             v.h2 { v => v.text("Upgrading takes more than fixing code") }
             v.dl { v =>
                 point("It finds your version", "Many projects name their Blood version only in a script or a CI file. Bloodbump reads it from there, then checks that the project really passes on it before changing anything.", mut v)
                 point("It lists every other place to update", "You get each file and line that still names the old version, with the new release's commit and checksums to paste in.", mut v)
                 point("It handles copied packages", "If your project keeps its own copies of Blood's packages, it tells you which new ones the release needs.", mut v)
                 point("Your code stays with you", "It never commits, pushes or uploads anything. Undo an upgrade with Git.", mut v)
+            }
             }
         }
     }

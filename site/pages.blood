@@ -123,7 +123,7 @@ priv fn steps() -> Vec<str> {
 }
 
 /// Adds `text`, setting the parts between backticks as code.
-priv fn rich(text: str, mut v: web.View<web.NoMsg>) {
+pub fn rich(text: str, mut v: web.View<web.NoMsg>) {
     let parts = text.split("`")
     for i in 0..parts.len() {
         if i % 2 == 0 { v.text(parts[i]) }
@@ -194,6 +194,8 @@ pub fn llms_text(all_releases: [Release]) -> str {
         let what = if r.broke == 0 { "nothing we could find" } else { "causes and fixes" }
         out.push("- [Blood ${r.version}](https://bloodbump.com/releases/${r.version}.md): $what, also as [JSON](https://bloodbump.com/releases/${r.version}.json)\n")
     }
+    out.push("\n## Real upgrades, step by step\n\n")
+    for u in examples() { out.push("- [${u.name}](https://bloodbump.com${u.path()}): ${u.from} to ${u.to}. ${u.summary}\n") }
     out.push("\n## Source\n\n- [README]($SOURCE)\n")
     out
 }

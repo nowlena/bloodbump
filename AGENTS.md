@@ -36,6 +36,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
 | `site/release.blood` | What each release broke, as shown on the site. Keep it the same as `reports/` |
+| `site/upgraded.blood` | Example upgrades of named projects. Every figure and line of code comes from a real run |
 | `site/pages.blood`, `site/home.blood`, `site/layout.blood` | The pages of bloodbump.com, and `/llms.txt` |
 | `site/vendor/` | blood-web's copy script, from the commit in `site/package.blood`. Change both together |
 | `scripts/install.sh` | What people run to install the program |
@@ -61,6 +62,7 @@ make it. GitHub checks them too, and pull request titles.
 - Every stop must say what to do next and whether files changed.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
 - Never run code from a compared project. Only `blood check`, inside the sandbox.
-- Keep out personal data, local paths, tokens, and the names of projects a report covers.
+- Keep out personal data, local paths, tokens, and the names of projects a report covers. Only
+  the projects in `site/upgraded.blood` are named.
 - The version is in both `package.blood` and `main.blood`. Change them together.
 - Don't change the Blood version by hand. Run `./bloodbump upgrade`, so we use our own tool.

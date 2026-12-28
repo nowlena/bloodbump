@@ -18,6 +18,8 @@ priv fn build(out: str) -> web_build.BuildReport needs { std.sys.Fs } fails { st
     s.add_page("/", home(files, shown))
     s.add_page("/releases/", releases_page(files, all))
     s.add_page("/agents/", agents_page(files))
+    s.add_page("/examples/", examples_page(files))
+    for u in examples() { s.add_page(u.path(), example_page(files, u)) }
     s.add_page("/404.html", missing_page(files))
     s.add_raw_file("install.sh", "scripts/install.sh")?
     s.add_raw("llms.txt", llms_text(all))

@@ -1,0 +1,266 @@
+namespace site
+
+/// A public project moved to a newer Blood with Bloodbump, from a real run on one of its commits.
+@derive(Eq, Show)
+pub struct Upgraded {
+    pub name: str
+    /// Its GitHub address, without a slash at the end.
+    pub repo: str
+    /// The commit that was upgraded.
+    pub commit: str
+    pub checked_on: str
+    /// What it is, in a few words.
+    pub about: str
+    pub lines: str
+    pub from: str
+    pub to: str
+    /// How it went, in a few sentences.
+    pub summary: str
+    /// Lines the tool changed, and lines that had to be written by hand.
+    pub repaired: u64
+    pub by_hand: u64
+    pub steps: Vec<str>
+    pub repairs: Vec<Repaired>
+    pub left: Vec<Example>
+    pub left_why: str
+    pub settings_why: str
+    pub settings: Vec<Example>
+}
+
+/// One kind of repair: how many lines had it, why it was needed, and one of them.
+@derive(Eq, Show)
+pub struct Repaired { pub name: str, pub lines: u64, pub why: str, pub example: Example }
+
+pub fn Upgraded.path(u: Upgraded) -> str { "/examples/${std.text.ascii_lower_str(u.name)}/" }
+
+/// Every example, the one with the most to show first.
+pub fn examples() -> Vec<Upgraded> { [bloodshot(), blood_web()] }
+
+const NEW_COMMIT: str = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+const OLD_COMMIT: str = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
+
+pub fn bloodshot() -> Upgraded {
+    Upgraded {
+        name: "Bloodshot", repo: "https://github.com/anomalyco/bloodshot",
+        commit: "c3226e3b375bb0b9acabe508093c81f6b97066c8", checked_on: "2026-12-28",
+        about: "Anomaly's film studio in code", lines: "427,129", from: "0.0.23", to: "0.0.25",
+        summary: "Without repairs, the new version stops it with 78 errors. Bloodbump repaired 154 lines in about a minute and left two to write by hand. With those two lines, it compiles.",
+        repaired: 154, by_hand: 2,
+        steps: [
+            "Run `bloodbump upgrade`. It stops before changing anything, because Bloodshot keeps its own copies of Blood's packages. It lists each place that names the old version, and says that 0.0.25 also needs `pkg/gpu`.",
+            "Update the settings shown below, then run Bloodshot's own setup script to copy the new packages.",
+            "Run `bloodbump upgrade --from 0.0.25 --to 0.0.25`. It repairs 154 lines and explains the two that are left.",
+            "Write those two lines and run the same command again. It compiles.",
+        ],
+        repairs: [
+            Repaired {
+                name: "Motion moved out of ui", lines: 122,
+                why: "Springs, poses and settling now live in a namespace of their own.",
+                example: Example { title: "src/core/dsl.blood, line 19", before: "pub fn spring_snappy() -> ui.motion.Spring {", after: "pub fn spring_snappy() -> motion.Spring {" },
+            },
+            Repaired {
+                name: "Color conversion was renamed", lines: 31,
+                why: "The function that turns an sRGB byte into linear light moved to color.",
+                example: Example { title: "src/verify/visual.blood, line 68", before: "let fg_r = ui.srgb_u8_to_linear(tr.rgba[0])", after: "let fg_r = color.from_srgb_u8(tr.rgba[0])" },
+            },
+            Repaired {
+                name: "A borrowed value was reused", lines: 1,
+                why: "Filling in the rest of a struct from a borrowed one must now be written as a copy.",
+                example: Example {
+                    title: "src/verify/visual_text.blood, line 265",
+                    before: "hits[hi] = WordCollisionHit { last_frame: f, span_frames: next_span, min_gap_pt: next_min, ..h }",
+                    after: "hits[hi] = WordCollisionHit { last_frame: f, span_frames: next_span, min_gap_pt: next_min, ..h.clone() }",
+                },
+            },
+        ],
+        left_why: "Blood now tells a forbidden operation apart from a file you may not open. Two functions turn those errors into system error codes, and someone has to choose the code for the new one. Bloodbump names both places, and Blood's own description of the new case gives the answer: `EPERM`.",
+        left: [
+            Example {
+                title: "src/project/doc/verify_package.blood, line 35",
+                before: "match kind {\n    std.sys.IoKind.NotFound => std.os.ENOENT,\n    std.sys.IoKind.Denied => std.os.EACCES,",
+                after: "match kind {\n    std.sys.IoKind.NotFound => std.os.ENOENT,\n    std.sys.IoKind.Denied => std.os.EACCES,\n    std.sys.IoKind.NotPermitted => std.os.EPERM,",
+            },
+            Example {
+                title: "src/project/plate/plate_wire.blood, line 94",
+                before: "match kind {\n    std.sys.IoKind.NotFound => std.os.ENOENT,\n    std.sys.IoKind.Denied => std.os.EACCES,",
+                after: "match kind {\n    std.sys.IoKind.NotFound => std.os.ENOENT,\n    std.sys.IoKind.Denied => std.os.EACCES,\n    std.sys.IoKind.NotPermitted => std.os.EPERM,",
+            },
+        ],
+        settings_why: "The old version is on 55 lines of 14 scripts and settings. Bloodbump lists them all with the new commit and checksums. These are the ones for Linux on x86-64. The other systems, the Windows setup and thorn.js have their own.",
+        settings: [
+            Example { title: "workspace.blood", before: "toolchain: \"0.0.23\"\n\"pkg/abi\",", after: "toolchain: \"0.0.25\"\n\"pkg/abi\", \"pkg/gpu\"," },
+            Example { title: "scripts/BLOOD_SHA", before: OLD_COMMIT.clone(), after: NEW_COMMIT.clone() },
+            Example {
+                title: "scripts/install-toolchain.sh",
+                before: "VER=\"0.0.23\"\nEXPECTED_SRC_SHA256=\"c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9\"\nEXPECTED_SHA256=\"22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a\"",
+                after: "VER=\"0.0.25\"\nEXPECTED_SRC_SHA256=\"dfb8e56d2ba0c6db691c971b5eaff9f90c2eaffb21c30b80cf037b14817ba0a6\"\nEXPECTED_SHA256=\"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84\"",
+            },
+        ],
+    }
+}
+
+pub fn blood_web() -> Upgraded {
+    Upgraded {
+        name: "blood-web", repo: "https://github.com/anomalyco/blood-web",
+        commit: "3f1b2592314d5529a44578bd515bc5dcc8f164f1", checked_on: "2026-12-28",
+        about: "Anomaly's web framework, which this site is built with", lines: "47,821", from: "0.0.23", to: "0.0.25",
+        summary: "It compiles on 0.0.25 with no code changes. Bloodbump confirmed that in four seconds and listed each script that still names the old version.",
+        repaired: 0, by_hand: 0,
+        steps: [
+            "Run `bloodbump upgrade --no-test`. It finds the current version in the project's scripts, because no manifest names it, and compiles the project on both versions.",
+            "Update the settings shown below.",
+            "Run the project's own tests, then commit.",
+        ],
+        repairs: [], left: [], left_why: "",
+        settings_why: "Bloodbump lists 16 lines in 4 files, with the new commit and checksums. These choose the version. In ci.yml, paths and cache names hold it too and change with them. The rest are comments, and a test about an old changelog that should stay as it is.",
+        settings: [
+            Example {
+                title: ".github/workflows/ci.yml, lines 24 and 25",
+                before: "BLOOD_VERSION: \"0.0.23\"\nBLOOD_SHA256: \"22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a\"",
+                after: "BLOOD_VERSION: \"0.0.25\"\nBLOOD_SHA256: \"0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84\"",
+            },
+            Example {
+                title: "scripts/build-windows.ps1, lines 24 and 26",
+                before: "$$BloodVersion = '0.0.23'\n$$BloodZipSha256 = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'",
+                after: "$$BloodVersion = '0.0.25'\n$$BloodZipSha256 = '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914'",
+            },
+        ],
+    }
+}
+
+/// `/examples/`: every project that was upgraded to show how it goes.
+pub fn examples_page(files: Files) -> web.Document {
+    let about = About {
+        title: "Real projects upgraded with Bloodbump",
+        description: "What happened when Bloodbump moved well-known Blood projects to a newer version: every kind of repair, what was left, and which settings to change.",
+        path: "/examples/",
+    }
+    document(files, about) { v =>
+        v.div { v =>
+            v.class("hero wrap")
+            v.h1 { v => v.text("Real projects, upgraded") }
+            paragraph("Each one is a real run on a public project, with every kind of repair it made and exactly what was left to do.", mut v)
+        }
+        v.section { v => v.class("wrap tight"); cards("h2", mut v) }
+    }
+}
+
+/// One box for each example. `heading` is `h2` or `h3`, whichever comes next on the page.
+pub fn cards(heading: str, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("pair")
+        for u in examples() {
+            v.article { v =>
+                v.class("card")
+                v.el(heading) { v => v.text(u.name) }
+                v.p { v => v.text("${u.about}. ${u.lines} lines of Blood, from ${u.from} to ${u.to}.") }
+                v.ul { v =>
+                    v.role("list")
+                    if u.repaired > 0 {
+                        fact("${u.repaired}", "good", " repaired for you", mut v)
+                        fact("${u.by_hand}", "todo", " left to write", mut v)
+                    }
+                    else {
+                        fact("0", "good", " code changes", mut v)
+                        fact("${u.settings.len()}", "todo", " files to update", mut v)
+                    }
+                }
+                v.p { v => v.a(u.path()) { v => v.class("more"); v.text("See how ${u.name} moves") } }
+            }
+        }
+    }
+}
+
+priv fn fact(n: str, kind: str, text: str, mut v: web.View<web.NoMsg>) {
+    v.li { v => v.strong { v => v.class(kind); v.text(n) }; v.text(text) }
+}
+
+pub fn example_page(files: Files, u: Upgraded) -> web.Document {
+    let about = About {
+        title: "Upgrading ${u.name} to Blood ${u.to} with Bloodbump",
+        description: "${u.name} moved from Blood ${u.from} to ${u.to}. ${u.summary}",
+        path: u.path(),
+    }
+    document(files, about) { v =>
+        v.div { v =>
+            v.class("hero wrap")
+            v.p { v => v.class("crumb"); v.a("/examples/") { v => v.text("All examples") } }
+            v.h1 { v => v.text("Moving "); v.span { v => v.class("short"); v.text(u.name) }; v.text(" to Blood ${u.to}") }
+            v.p { v =>
+                v.a(u.repo) { v => v.text(u.name) }
+                v.text(" is ${u.about}: ${u.lines} lines of Blood, set to ${u.from}. ${u.summary}")
+            }
+        }
+        if u.repaired > 0 {
+            v.section { v =>
+                v.class("wrap tight")
+                v.ul { v =>
+                    v.class("counts"); v.role("list")
+                    count(u.repaired, "repaired for you", "steady", "h3l2 -9l2 9h3", mut v)
+                    count(u.by_hand, "left to write", "flat", "h6m4 0", mut v)
+                }
+            }
+        }
+        v.section { v =>
+            v.class("wrap split")
+            v.h2 { v => v.text("The steps") }
+            v.ol { v => for s in u.steps { v.li { v => rich(s, mut v) } } }
+        }
+        if u.repaired > 0 {
+            v.section { v =>
+                v.class("band")
+                v.div { v =>
+                    v.class("wrap")
+                    v.h2 { v => v.text("What it repaired") }
+                    paragraph("The compiler accepted every one of these edits. Blood's own rewrite, tried before and after copying the new packages, changed none of Bloodshot's source.", mut v)
+                    for r in u.repairs {
+                        v.div { v =>
+                            v.class("split fix")
+                            v.div { v =>
+                                v.h3 { v => v.text(r.name) }
+                                paragraph(r.why, mut v)
+                                v.p { v => v.span { v => v.class("good"); v.text("${r.lines}") }; v.text(if r.lines == 1 { " line" } else { " lines" }) }
+                            }
+                            change(r.example, mut v)
+                        }
+                    }
+                }
+            }
+            v.section { v =>
+                v.class("wrap split")
+                v.div { v =>
+                    v.h2 { v => v.text("What was left") }
+                    v.p { v => rich(u.left_why, mut v) }
+                }
+                v.div { v => for e in u.left { change(e, mut v) } }
+            }
+        }
+        v.section { v =>
+            v.class("band")
+            v.div { v =>
+                v.class("wrap split")
+                v.div { v =>
+                    v.h2 { v => v.text("Settings to change") }
+                    paragraph(u.settings_why, mut v)
+                }
+                v.div { v => for e in u.settings { change(e, mut v) } }
+            }
+        }
+        v.section { v =>
+            v.class("wrap split")
+            v.h2 { v => v.text("How this was checked") }
+            v.div { v =>
+                v.p { v =>
+                    v.text("This was run on ${u.checked_on} on a copy of ")
+                    v.a("${u.repo}/tree/${u.commit}") { v => v.text("commit ${u.commit[..7]}") }
+                    v.text(", in a sandbox. The project was compiled on both versions. Its tests and scripts were not run, so run them before you commit an upgrade like this.")
+                }
+                v.p { v =>
+                    v.text("Bloodbump is not affiliated with ${u.name}. Code shown here is from ${u.name}, copyright 2026 Anomaly, under the ")
+                    v.a("${u.repo}/blob/${u.commit}/LICENSE") { v => v.text("MIT license") }
+                    v.text(".")
+                }
+            }
+        }
+    }
+}

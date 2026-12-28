@@ -35,7 +35,7 @@ pub fn document(files: Files, about: About, body: (mut web.View<web.NoMsg>) -> (
         }
         v.nav { v =>
             v.aria_label("Main")
-            for (path, name) in [("/releases/", "What broke"), ("/agents/", "For agents")] {
+            for (path, name) in [("/examples/", "Examples"), ("/releases/", "What broke"), ("/agents/", "For agents")] {
                 v.a(path) { v =>
                     if path == about.path { v.aria("current", "page") }
                     // Other pages in the same part of the site, though they aren't this link's page.
