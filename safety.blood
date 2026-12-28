@@ -75,3 +75,34 @@ priv fn sources(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process
 }
 
 pub fn is_manifest(file: str) -> bool { base_name(file) == "package.blood" || base_name(file) == "workspace.blood" }
+
+/// The workspace that `dir` is a member of, when there is one above it in the same repository.
+///
+/// Blood checks and moves a workspace as a whole, whichever member it is started from.
+priv fn workspace_above(dir: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let folder = dir.clone()
+    loop {
+        if std.sys.Fs.exists(std.path.join(folder, ".git"))? { return .None }
+        folder = std.path.parent(folder) catch { std.NotFound => return .None }
+        let path = std.path.join(folder, "workspace.blood")
+        if std.sys.Fs.exists(path)? && is_member(std.sys.Fs.read_text(path)?, std.path.relative(folder, dir)) { return .Some(folder) }
+    }
+}
+
+/// Whether a workspace's `members` cover `folder`. `pkg/*` is one level and `pkg/**` is all below.
+pub fn is_member(manifest: str, folder: str) -> bool {
+    let list = std.text.split_once(manifest, "members:") catch { std.NotFound => return false }
+    let inside = std.text.split_once(list.after, "]") catch { std.NotFound => return false }
+    let parts = inside.before.split("\"")
+    for i in 0..parts.len() {
+        if i % 2 == 0 { continue }
+        let member = if parts[i].starts_with("./") { parts[i][2..].clone() } else { parts[i].clone() }
+        if member == folder { return true }
+        if member.ends_with("/**") && folder.starts_with(member[..member.len() - 2]) { return true }
+        if member.ends_with("/*") {
+            let base = member[..member.len() - 1].clone()
+            if folder.starts_with(base) && !folder[base.len()..].contains("/") { return true }
+        }
+    }
+    false
+}

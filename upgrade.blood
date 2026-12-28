@@ -136,7 +136,11 @@ pub fn is_newer(a: str, b: str) -> bool {
 pub fn pinned(dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     for name in ["workspace.blood", "package.blood"] {
         let path = std.path.join(dir, name)
-        if std.sys.Fs.exists(path)? { return pin_in(std.sys.Fs.read_text(path)?) }
+        if !std.sys.Fs.exists(path)? { continue }
+        if name == "package.blood" && workspace_above(dir)? is .Some(top) {
+            fail Refusal { why: "$dir is a member of the workspace in $top, and Blood moves a workspace as a whole. Run this again with `--dir $top`." }
+        }
+        return pin_in(std.sys.Fs.read_text(path)?)
     }
     let nested = nested_projects(dir)?
     if nested.len() > 0 { fail Refusal { why: "No workspace.blood or package.blood in $dir. Run this once for each Blood project below it, with --dir: ${shortened(nested, 12)}." } }

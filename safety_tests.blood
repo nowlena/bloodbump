@@ -19,3 +19,10 @@ test "a stop says how to undo only what the upgrade did" {
     // Restoring here would also throw away work that was never committed.
     assert Trace.Mixed.text().contains("Don't use `git restore .`")
 }
+
+test "a workspace's members are found the way Blood lists them" {
+    let text = "Workspace {\n    members: [\"app\", \"pkg/*\", \"lib/**\"]\n    toolchain: \"0.0.25\"\n}"
+    for folder in ["app", "pkg/a", "lib/a", "lib/a/b"] { assert is_member(text, folder) }
+    for folder in ["other", "pkg/a/b", "app/a", "library", "0.0.25"] { assert !is_member(text, folder) }
+    assert !is_member("Workspace {}", "app")
+}

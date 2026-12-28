@@ -132,6 +132,7 @@ covers what all of them changed.
 1. Finds the version the project works on: `--from`, then `toolchain` in its manifest, then the version its
    scripts and CI files name. Step 3 checks that it is right.
 2. Stops if there are uncommitted changes to tracked files, or new `.blood` files. `--allow-dirty` skips this.
+   It also stops in a member of a workspace, and says where to run instead.
 3. Installs both Blood versions and the project's locked packages if needed, and checks that the project
    passes on the old version.
 4. Stops with `needs_packages` if the project keeps Git-ignored copies of Blood's packages. It says which new
