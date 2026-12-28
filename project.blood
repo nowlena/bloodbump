@@ -31,6 +31,9 @@ pub fn Project.parse_list(text: str) -> Vec<Project> fails { BadProject } {
     projects
 }
 
+/// The kind of commit id the project's repository uses, as `git init --object-format` names it.
+pub fn Project.object_format(p: Project) -> str { if p.commit.len() == 64 { "sha256" } else { "sha1" } }
+
 /// A folder name for the project that cannot collide or leave its parent.
 pub fn Project.slug(p: Project) -> str { p.repo.replace("/", "__") }
 
@@ -51,8 +54,9 @@ priv fn is_repo(s: str) -> bool {
     parts.len() == 2 && is_name(parts[0]) && is_name(parts[1])
 }
 
+/// Whether `s` is a full commit id: 40 characters, or 64 in a repository that uses SHA-256.
 priv fn is_commit(s: str) -> bool {
-    if s.len() != 40 { return false }
+    if s.len() != 40 && s.len() != 64 { return false }
     for i in 0..s.len() {
         let c = s.byte(i)
         if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }

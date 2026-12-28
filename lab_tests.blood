@@ -14,6 +14,14 @@ test "a project list reads repos, commits and folders" {
     assert projects[1].slug() == "a__b"
 }
 
+test "a repository that uses SHA-256 has longer commits" {
+    let long = "$SHA${SHA[..24]}"
+    let projects = Project.parse_list("a/b $long\nc/d $SHA\n")?
+    assert projects[0].object_format() == "sha256"
+    assert projects[1].object_format() == "sha1"
+    assert (try Project.parse_list("a/b ${SHA}0")).is_err()
+}
+
 test "a list entry cannot escape its folder or pass an option to git" {
     for bad in ["../x $SHA", "a/.. $SHA", "-c/x $SHA", "a/b $SHA ../up", "a/b --upload-pack=x", "a/b HEAD", "a/b;ls $SHA"] {
         assert (try Project.parse_list(bad)).is_err()

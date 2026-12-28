@@ -65,10 +65,10 @@ pub fn Lab.sandboxed(lab: Lab, p: Project, version: str, network: Network, secon
 /// Downloads one commit without history, hooks or the caller's Git settings.
 priv fn Lab.download(lab: Lab, p: Project, version: str) -> std.sys.Command {
     let cmd = std.sys.command("timeout")
-    let script = "set -e; git init -q \"$$1\"; cd \"$$1\"; git fetch -q --depth 1 \"$$2\" \"$$3\"; git checkout -q FETCH_HEAD; rm -rf .git .blood"
+    let script = "set -e; git init -q --object-format=\"$$4\" \"$$1\"; cd \"$$1\"; git fetch -q --depth 1 \"$$2\" \"$$3\"; git checkout -q FETCH_HEAD; rm -rf .git .blood"
     cmd.args = [
         "$FETCH_SECONDS", "env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
-        "sh", "-c", script, "download", lab.source(p, version), "https://github.com/${p.repo}", p.commit.clone(),
+        "sh", "-c", script, "download", lab.source(p, version), "https://github.com/${p.repo}", p.commit.clone(), p.object_format(),
     ]
     cmd
 }
