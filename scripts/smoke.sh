@@ -45,4 +45,14 @@ grep -q '"tests":"passed"' result.json
 grep -q '\.\.s\.clone()' screens.blood
 grep -q 'toolchain: "0.0.25"' package.blood
 grep -q '"file":"ci.yml"' result.json
+
+# With nothing named, it finds the project and the newest version by itself. This project has no tests.
+sed -i.bak '/^test /,$d' screens.blood
+rm screens.blood.bak
+git add -A
+git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m "Upgrade"
+bloodbump upgrade > again.txt
+cat again.txt
+grep -q 'It compiles. It has no tests to run.' again.txt
+bloodbump | grep -q '^Usage: bloodbump'
 echo "smoke test passed"

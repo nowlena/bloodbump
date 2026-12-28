@@ -17,10 +17,10 @@ pub enum Tool {
 pub struct UpgradeOptions {
     @cli.Command(help: "The project's top folder", default: ".")
     dir: str,
-    @cli.Command(help: "Version to move to (default: the newest)", default: "")
-    to: str,
-    @cli.Command(help: "Version it works on now (default: the one it pins)", default: "")
-    from: str,
+    @cli.Command(help: "Version to move to, if not the newest")
+    to: Option<str>,
+    @cli.Command(help: "Version it works on now, if not the one it names")
+    from: Option<str>,
     @cli.Command(help: "Print one JSON object on stdout")
     json: bool,
     @cli.Command(help: "Skip `blood test`")
@@ -131,8 +131,8 @@ priv fn compare(opts: Compare) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.
 }
 
 priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let from = opts.from.clone()
-    let to = opts.to.clone()
+    let from = opts.from.clone() ?? ""
+    let to = opts.to.clone() ?? ""
     let result = try {
         for v in [from.clone(), to.clone()] {
             if !v.is_empty() && !is_version(v) { fail Refusal { why: "`$v` is not a version like 0.0.25." } }
@@ -167,6 +167,10 @@ priv fn run_status(opts: StatusOptions) -> u8 needs { std.sys.Fs, std.sys.Proces
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
+        // Someone who runs it with nothing after its name wants to know what it does.
+        if std.os.args().is_empty() {
+            let _ = cli.parse<Tool>(["--help"]) catch { u => return cli.report(u) }
+        }
         cli.run<Tool>({ tool => match tool {
             .Upgrade(opts) => run_upgrade(opts)
             .Status(opts) => run_status(opts)
