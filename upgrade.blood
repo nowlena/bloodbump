@@ -241,7 +241,11 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         std.sys.Stdio.eprintln("moving to $to")
         run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?
         let before = sources(dir)?
-        run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite")?
+        // It changes nothing when the new version can't read one of the files. The check then says which.
+        run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite") catch {
+            Refusal { .. } => std.sys.Stdio.eprintln("blood rewrite could not run, so its renames are left to the repairs")
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
         for (file, old) in before { rewritten += new_lines(old, std.sys.Fs.read_text(std.path.join(dir, file))?) }
         if had_pin && !(pinned(dir)? is .Some(now) && now == to) { run_step(blood(dir, to, ["toolchain", "use", to.clone()]), "blood toolchain use")? }
     }
