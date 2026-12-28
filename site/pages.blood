@@ -102,7 +102,7 @@ priv fn statuses() -> Vec<Status> {
     [
         Status { name: "passes", code: "0", meaning: "The code compiles on the new version, and its tests pass, unless it has none or you skipped them." },
         Status { name: "needs_edits", code: "1", meaning: "The project is on the new version. `problems` lists what is left, with advice for each." },
-        Status { name: "needs_packages", code: "1", meaning: "The project copies Blood's own packages and must copy the new ones first. Nothing was changed." },
+        Status { name: "needs_packages", code: "1", meaning: "The project copies Blood's own packages and must copy the new ones first. At most, constants in patterns were changed, and `repairs` lists them." },
         Status { name: "tests_failed", code: "1", meaning: "The code compiles, but tests fail. `test_output` has the end of the output." },
         Status { name: "tests_not_run", code: "1", meaning: "The code compiles, but the tests need Clang 16 or newer, which this machine doesn't have, or ran for over 20 minutes." },
         Status { name: "failed_before", code: "1", meaning: "The project already failed on its old version. Nothing was changed." },

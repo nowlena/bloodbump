@@ -9,6 +9,9 @@ pub struct Warning {
     pub places: Vec<Pin>
 }
 
+/// The release that changed what `{ LIMIT }` means in a pattern.
+const PATTERNS_CHANGED: str = "0.0.26"
+
 /// A silent change in a release. Each was seen to happen by running the same code on both versions.
 struct Change { since: str, names: Vec<str>, message: str }
 
@@ -119,4 +122,196 @@ priv fn uses(files: Vec<(str, str)>, names: Vec<str>, beside: str, skip: Vec<Pin
         }
     }
     found
+}
+
+/// A field in a pattern that is written with only a name that could be a constant, as in `Load { LIMIT }`.
+///
+/// Up to 0.0.25 that compared the field with the constant. Since 0.0.26 it matches anything. Writing
+/// `Load { LIMIT: LIMIT }` compares on every version.
+@derive(Copy, Eq, Show)
+pub struct Shorthand {
+    /// Where the name starts and ends in the file.
+    pub from: u64
+    pub to: u64
+    /// Whether this can only be a pattern. Otherwise it might build a value, where both forms mean the same.
+    pub sure: bool
+}
+
+/// Braces and brackets that are still open while reading a file.
+///
+/// `tested` is true after `is`, where the braces can also be the block of an `if`. `named` is true after `let`,
+/// where they can only be a pattern.
+@derive(Copy)
+struct Brace { fields: bool, tested: bool, named: bool, first: u64, entry: u64 }
+
+/// Finds every `Shorthand` in `source`, in order.
+pub fn shorthands(source: str) -> Vec<Shorthand> {
+    let text = only_code(source)
+    let found: Vec<Shorthand> = []
+    let open: Vec<Brace> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if (c == ',' || c == '\n' || c == '}') && open.len() > 0 {
+            let last = open.len() - 1
+            if open[last].fields {
+                if constant_in(text, open[last].entry, at) is .Some((from, to)) { found.push(Shorthand { from, to, sure: false }) }
+                open[last].entry = at + 1
+            }
+        }
+        // A comma inside a call or a list doesn't end a field.
+        if c == '(' || c == '[' { open.push(Brace { fields: false, tested: false, named: false, first: found.len(), entry: at + 1 }) }
+        if c == '{' {
+            let before = word_before(text, at)
+            open.push(Brace { fields: before.is_some(), tested: before == .Some("is"), named: before == .Some("let"), first: found.len(), entry: at + 1 })
+        }
+        if (c == ')' || c == ']') && open.len() > 0 { open.truncate(open.len() - 1) }
+        if c == '}' {
+            let last: Option<Brace> = try open.pop()
+            if last is .Some(closed) {
+                let next = at + 1
+                while next < text.len() && text.byte(next) == ' ' { next += 1 }
+                let ahead = text[next..]
+                let goes_on = ahead.starts_with("{") || ahead.starts_with("&&") || ahead.starts_with("||")
+                if closed.fields && (closed.named || ahead.starts_with("=>") || (closed.tested && goes_on)) {
+                    for i in closed.first..found.len() { found[i].sure = true }
+                }
+                // In `if x is .Right { LIMIT }`, the braces are what to do then.
+                else if ahead.starts_with("else") || (closed.tested && is_condition(text, closed.entry)) { found.truncate(closed.first) }
+            }
+        }
+        at += 1
+    }
+    found
+}
+
+/// Whether an `if` or `while` comes before `at` on its line.
+priv fn is_condition(text: str, at: u64) -> bool {
+    let start = at
+    while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+    let line = " ${text[start..at]}".replace("(", " ").replace("[", " ")
+    line.contains(" if ") || line.contains(" while ")
+}
+
+/// The name between two places when it is alone there and starts with a capital, as constants do.
+priv fn constant_in(text: str, start: u64, end: u64) -> Option<(u64, u64)> {
+    let (from, to) = (start, end)
+    while from < to && is_space(text.byte(from)) { from += 1 }
+    while to > from && is_space(text.byte(to - 1)) { to -= 1 }
+    if from == to || !(text.byte(from) >= 'A' && text.byte(from) <= 'Z') { return .None }
+    for i in from..to { if !is_word(text.byte(i)) { return .None } }
+    .Some((from, to))
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// The word before a type or variant that ends at the brace at `brace`, or none when no fields can follow it.
+///
+/// `is` in `x is .Left {`. Empty when there is no word, as in a `match` arm.
+priv fn word_before(text: str, brace: u64) -> Option<str> {
+    let end = brace
+    while end > 0 && text.byte(end - 1) == ' ' { end -= 1 }
+    let start = end
+    while start > 0 && (is_word(text.byte(start - 1)) || text.byte(start - 1) == '.' || text.byte(start - 1) == '#') { start -= 1 }
+    // The end of a range, as in `for i in 0..LIMIT {`.
+    if text[start..end].contains("..") { return .None }
+    let parts = text[start..end].clone().split(".")
+    let name = parts[parts.len() - 1].clone()
+    if name.is_empty() || !(name.byte(0) >= 'A' && name.byte(0) <= 'Z') { return .None }
+    let stop = start
+    while stop > 0 && text.byte(stop - 1) == ' ' { stop -= 1 }
+    // What follows a result type or a comparison is a block, not fields.
+    if stop > 0 && (text.byte(stop - 1) == '>' || text.byte(stop - 1) == '=' || text.byte(stop - 1) == '<') && !text[..stop].ends_with("=>") {
+        let assigned = text.byte(stop - 1) == '=' && stop > 1 && text.byte(stop - 2) == ' '
+        if !assigned { return .None }
+    }
+    if stop > 0 && "+-*/%".contains(text[stop - 1..stop]) { return .None }
+    let begin = stop
+    while begin > 0 && is_word(text.byte(begin - 1)) { begin -= 1 }
+    let word = text[begin..stop].clone()
+    for kind in ["enum", "struct", "trait", "service", "impl", "for", "fails", "needs", "provide", "namespace", "type", "match"] {
+        if word == kind { return .None }
+    }
+    .Some(word)
+}
+
+/// `text` with each of `chosen` written in full: `{ LIMIT }` becomes `{ LIMIT: LIMIT }`.
+pub fn written_out(text: str, chosen: Vec<Shorthand>) -> str {
+    let out = ""
+    let at: u64 = 0
+    for s in chosen {
+        out.push(text[at..s.to].clone())
+        out.push(": ${text[s.from..s.to]}")
+        at = s.to
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// Checks spent on one file whose shorthands can't all be written out at once.
+const SHORTHAND_TRIES: u64 = 40
+
+/// Writes out constants in patterns before the project moves past the release that changed what they mean.
+///
+/// Both forms mean the same on `from`, so an edit that still compiles there keeps what the code does. One that
+/// doesn't was a block such as `if red { LIMIT }`, and is put back.
+priv fn keep_constants(dir: str, from: str, files: Vec<(str, str)>, mut repairs: Vec<Repair>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    for (file, text) in files {
+        let all = shorthands(text)
+        if all.is_empty() { continue }
+        let path = std.path.join(dir, file)
+        let kept: Vec<Shorthand> = []
+        // Try them together, then halves of whatever was refused, so a few blocks don't cost a check for each pattern.
+        let groups: Vec<Vec<Shorthand>> = [all]
+        let tries: u64 = 0
+        while groups.len() > 0 && tries < SHORTHAND_TRIES {
+            let group = groups[groups.len() - 1].clone()
+            groups.truncate(groups.len() - 1)
+            let trial = kept.clone()
+            for s in group { trial.push(s) }
+            trial.sort_by_key({ s => s.from })
+            tries += 1
+            if compiles_with(dir, from, path, (written_out(text, kept), written_out(text, trial)))? { kept = trial; continue }
+            if group.len() > 1 {
+                groups.push(group.slice(group.len() / 2, group.len()))
+                groups.push(group.slice(0, group.len() / 2))
+            }
+        }
+        for r in changed_lines(file, (text.clone(), written_out(text, kept)), "constant") {
+            std.sys.Stdio.eprintln("kept a constant in ${r.file}:${r.line}")
+            repairs.push(r.clone())
+        }
+    }
+}
+
+/// Writes the second text and says whether the project compiles with it. If not, the first is put back.
+priv fn compiles_with(dir: str, version: str, path: str, texts: (str, str)) -> bool
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let before = texts.0.clone()
+    std.sys.write_text(path, texts.1)?
+    let left = check(dir, version) catch {
+        // A file that no longer parses can stop the whole check.
+        Refusal { .. } => { std.sys.write_text(path, before)?; return false }
+        e => { std.sys.write_text(path, before)?; fail e }
+    }
+    let works = left.is_empty()
+    if !works { std.sys.write_text(path, before)? }
+    works
+}
+
+/// Patterns that match anything on `to` and look like they mean a constant.
+pub fn unclear_constants(files: Vec<(str, str)>, to: str) -> Vec<Warning> {
+    if is_newer(PATTERNS_CHANGED, to) { return [] }
+    let places: Vec<Pin> = []
+    for (file, text) in files {
+        for s in shorthands(text) {
+            if !s.sure { continue }
+            let number = text[..s.from].clone().split("\n").len()
+            let place = Pin { file: file.clone(), line: number, text: text.split("\n")[number - 1].trim() }
+            if !places.contains(place) { places.push(place) }
+        }
+    }
+    if places.is_empty() { return [] }
+    [Warning { message: "Since 0.0.26, a field in a pattern that is only a name, as in `{ LIMIT }`, matches any value, even when `LIMIT` is a constant. To compare with the constant, write `{ LIMIT: LIMIT }`.", places }]
 }

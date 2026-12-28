@@ -160,6 +160,10 @@ test "what later runs won't list again is said while there is more to do" {
     assert reminder(Upgrade { pins: [], warnings: [], ..u.clone() }, "0.0.26").is_empty()
 }
 
+test "an arm that a constant hides is not to be deleted" {
+    assert advice(fault("unreachable_match_arm", "delete the arm")).contains("LIMIT: LIMIT")
+}
+
 test "a person sees what works differently, and which lines copy" {
     let u = Upgrade {
         status: "passes", from: "0.0.25", to: "0.0.26", next: "Act on each entry in `warnings`.",

@@ -19,7 +19,7 @@ pub struct Problem {
 pub struct Repair {
     pub file: str
     pub line: u64
-    /// Why it was made: `rename`, `syntax`, `dependency`, `bound`, `clone`.
+    /// Why it was made: `rename`, `syntax`, `dependency`, `bound`, `clone` or `constant`.
     pub kind: str
     pub before: str
     pub after: str
@@ -215,6 +215,7 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
 struct Before {
     /// Its code, with the names things had.
     files: Vec<(str, str)>
+    repairs: Vec<Repair> = []
     tested: Tested = Tested { state: "not_run", output: "" }
     /// Files that running the tests changed.
     strays: Vec<str> = []
@@ -239,11 +240,12 @@ priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         }
     }
     let start = Before { files: sources(dir)? }
-    // Only now can anything be learned from the old version.
+    // Only now can anything be learned from the old version, or be kept from changing its meaning.
     if run_tests {
         std.sys.Stdio.eprintln("testing on $from")
         start.tested = try_tests(dir, from, mut start.strays)?
     }
+    if crosses(from, to, PATTERNS_CHANGED) { keep_constants(dir, from, start.files, mut start.repairs)? }
     let copies = compare_copies(dir, copied_packages(dir)?, to)?
     if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies, start)? }
     finish(dir, from, to, run_tests, start)?
@@ -259,12 +261,13 @@ priv fn needs_packages(dir: str, from: str, to: str, copies: Copies, start: Befo
     let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
     let warnings = warnings_for(dir, from, to, start.files)?
     let keep = if warnings.is_empty() { "" } else { " Keep `warnings` too. That code compiles and can work differently on $to, and later runs may not list it." }
+    let done = if start.repairs.is_empty() { "Nothing was changed." } else { "Only the constants in `repairs` were changed, so that they keep their meaning on $to." }
     let pins = stale_pins(version_lines(dir, old)?, from, old)
     let others = other_projects(dir, mut pins)?
     Upgrade {
         status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
-        pins, release: target(tags, to)?, warnings, tests_before: start.tested.public_state(),
-        next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.$keep${about_others(others, from)}",
+        pins, release: target(tags, to)?, warnings, repairs: start.repairs.clone(), tests_before: start.tested.public_state(),
+        next: "$done This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.$keep${about_others(others, from)}",
     }
 }
 
@@ -285,7 +288,7 @@ pub fn about_others(folders: Vec<str>, from: str) -> str {
 priv fn warnings_for(dir: str, from: str, to: str, before: Vec<(str, str)>) -> Vec<Warning>
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let now = sources(dir)?
-    let found: Vec<Warning> = []
+    let found = unclear_constants(now, to)
     if from == to { return found }
     for w in silent_changes(before, from, to, Note.parse_all(release_rules(from, to)?)) {
         found.push(Warning { message: w.message.clone(), places: [as_it_is_now(p, before, now) for p in w.places] })
@@ -311,7 +314,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     // A project that pins its version elsewhere keeps doing so, so a second run must name the version.
     let again = if had_pin { "run the same command again" } else { "run `bloodbump upgrade --from $to --to $to`" }
     let rewritten: u64 = 0
-    let Before { files, tested: earlier, strays } = start
+    let Before { files, repairs, tested: earlier, strays } = start
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
         run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update") catch {
@@ -329,7 +332,6 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     }
     std.sys.Stdio.eprintln("checking on $to")
     let left = check(dir, to)?
-    let repairs: Vec<Repair> = []
     let offers: Vec<Offer> = []
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
     let rules = if left.is_empty() { "" } else { release_rules("0.0.0", to)? }
@@ -729,6 +731,12 @@ pub fn advice(f: Fault) -> str {
     }
     if code == "non_exhaustive_match" {
         return "The new version added cases to this enum. Run `blood show` with the enum's name, such as `blood show std.sys.IoKind`, to read what each case named in `message` means, then add an arm for each. Use `_ =>` only if one answer is right for every future case."
+    }
+    if code == "unreachable_match_arm" {
+        return "Look for a constant before you delete this arm. Since 0.0.26, an earlier arm such as `Load { LIMIT } =>` matches any value, even when `LIMIT` is a constant. If an earlier arm does that, write `Load { LIMIT: LIMIT } =>` there and keep this arm. Follow the message only when no earlier arm does."
+    }
+    if code == "unsupported_pattern" {
+        return "If the pattern names a constant, as in `x is .Left { LIMIT }`, write `x is .Left { LIMIT: LIMIT }`. Since 0.0.26 the short form matches any value. Otherwise follow the message."
     }
     if code == "unbound_name" {
         return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."

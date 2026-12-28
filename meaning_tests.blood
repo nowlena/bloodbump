@@ -1,5 +1,49 @@
 namespace bloodbump
 
+/// `text` with every shorthand written out, which shows what was found.
+priv fn spelled(text: str) -> str { written_out(text, shorthands(text)) }
+
+/// How many of the shorthands in `text` can only be patterns.
+priv fn sure_ones(text: str) -> u64 { shorthands(text).filter({ s => s.sure }).len() }
+
+test "a constant in a pattern is written out, wherever the pattern is" {
+    assert spelled("match l { Load { LIMIT } => 1, _ => 2 }") == "match l { Load { LIMIT: LIMIT } => 1, _ => 2 }"
+    assert spelled("if s is .Left { LIMIT } { 1 } else { 2 }") == "if s is .Left { LIMIT: LIMIT } { 1 } else { 2 }"
+    assert spelled("let full = s is .Left { LIMIT }") == "let full = s is .Left { LIMIT: LIMIT }"
+    assert spelled("a.Load { name, LIMIT, MIN: 3, .. } => 1") == "a.Load { name, LIMIT: LIMIT, MIN: 3, .. } => 1"
+    assert spelled("Load {\n    name,\n    LIMIT,\n} => 1") == "Load {\n    name,\n    LIMIT: LIMIT,\n} => 1"
+    assert spelled(".Some(Load { LIMIT }) => 1") == ".Some(Load { LIMIT: LIMIT }) => 1"
+    assert spelled("Outer { inner: Load { LIMIT }, MAX } => 1") == "Outer { inner: Load { LIMIT: LIMIT }, MAX: MAX } => 1"
+}
+
+test "names that are not a constant in a pattern are left alone" {
+    for text in [
+        "pub enum Side { Left, Right }", "enum Side {\n    Left\n    Right\n}", "pub struct Load { LIMIT: u64 }",
+        "fn most() -> Load { LIMIT }", "match SIDE { LEFT => 1 }", "if on { LIMIT } else { OTHER }", "if a == Color.Red { LIMIT } else { x }",
+        "Load { limit } => 1", "Load { LIMIT: 3 } => 1", "needs { Net }", "fails Bad { LIMIT }", "impl Eq for Load { LIMIT }",
+        "for i in 0..COUNT {\n    LIMIT\n}", "for i in LOW..LOW + COUNT { LIMIT }", "pub enum a.r#test.Kind { Left, Right }",
+        "if a is .Right { LIMIT } else { x }", "while a is .Right { LIMIT }", "f(if a is .Right { LIMIT } else { x })", "[if a is .Right { LIMIT }]", "Load { top: f(a, LIMIT, b), all: [LIMIT, LIMIT] } => 1",
+        "// Load { LIMIT } => 1", "let a = \"Load { LIMIT } =>\"", "let a = \"$${b(\"x\")} Load { LIMIT } =>\"", "let a = r#\"Load { LIMIT } \" =>\"#",
+    ] { assert spelled(text) == text }
+}
+
+test "text and characters that hold quotes don't hide the code after them" {
+    let arm = " Load { LIMIT } => 1"
+    for before in ["'\"'", "'\\''", "\"a \\\" b\"", "\"$${f(\"}\")} b\"", "r#\"a \" b\"#", "// it's\n"] {
+        assert spelled("$before$arm") == "$before Load { LIMIT: LIMIT } => 1"
+    }
+}
+
+test "code that could build a value is not reported as a pattern" {
+    assert sure_ones("Load { LIMIT } => 1") == 1
+    assert sure_ones("if x is .Left { LIMIT } { 1 }") == 1
+    assert sure_ones("if x is .Left { LIMIT } && on { 1 }") == 1
+    assert sure_ones("if x is .Right { LIMIT } else { 1 }") == 0
+    assert sure_ones("Outer { inner: Load { LIMIT } } => 1") == 1
+    assert sure_ones("let a = Load { LIMIT }") == 0
+    assert sure_ones("f(Load { LIMIT })") == 0
+}
+
 test "a change is reported only to a project that uses it and passes that release" {
     let files: Vec<(str, str)> = [("a.blood", "let a = 1\nlet db = kv.KvDb.open(dir)?\n// kv.KvDb is described here\nmy.kv.KvDb.open()\nkv.KvDbs.open()\n"), ("b.blood", "let a = 1\n")]
     let found = silent_changes(files, "0.0.25", "0.0.26", [])
@@ -28,8 +72,29 @@ test "a comment is cut off, but not a web address in text" {
     assert only_code("a(\"https://x.y\")") == "a(\"           \")"
 }
 
+test "a pattern that now matches anything is pointed out where it is" {
+    let files: Vec<(str, str)> = [("a.blood", "fn f(s: Side) -> u64 {\n    if s is .Left { LIMIT } { 1 } else { 2 }\n}\n")]
+    let found = unclear_constants(files, "0.0.26")
+    assert found.len() == 1 && found[0].places == [Pin { file: "a.blood", line: 2, text: "if s is .Left { LIMIT } { 1 } else { 2 }" }]
+    assert unclear_constants(files, "0.0.25").is_empty()
+}
+
 test "characters of several bytes are read past" {
+    assert spelled("// é → ü\n\"→ é\" 'é' Load { LIMIT } => \"ü\"") == "// é → ü\n\"→ é\" 'é' Load { LIMIT: LIMIT } => \"ü\""
     assert only_code("a(\"é\") // ü") == "a(\"  \")      "
+}
+
+test "constants are found in every place a pattern can be" {
+    for (text, count) in [
+        ("let a = \"$${if s is .Left { LIMIT, .. } { 1 } else { 2 }}\"", 1u64),
+        ("match l {\n    Load {\n        n,\n        LIMIT // the most\n    } => 1\n}", 1),
+        ("let .Left { LIMIT } = s else { return }", 1),
+        ("let a = \"Load { LIMIT } =>\"", 0),
+    ] {
+        let found = shorthands(text)
+        assert found.len() == count
+        assert found.all({ s => s.sure })
+    }
 }
 
 test "a method is found by its call, only beside its package" {
