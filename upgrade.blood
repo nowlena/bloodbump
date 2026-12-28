@@ -85,6 +85,9 @@ const MINUTE: u64 = 60_000_000_000
 /// A compiler complaint: the parsed fault and the text it came from.
 pub struct Complaint { fault: Fault, text: str }
 
+/// The name it says it can't find.
+fn Complaint.lost_name(c: Complaint) -> Option<str> { lost_name(c.fault.code, c.fault.message, c.text) }
+
 pub fn Upgrade.exit_code(u: Upgrade) -> u8 {
     if u.status == "passes" { 0 } else if u.status == "refused" { 2 } else { 1 }
 }
@@ -647,6 +650,8 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start.clone()
     let rules = Rename.parse_all(release_rules("0.0.0", version)?)
+    // Names that Blood can't find, often because the project doesn't list their package.
+    let lost: Vec<str> = []
     // Fixing one place can reveal the next in the same file. Each round must change something to go on.
     for _round in 0..REPAIR_CHECKS {
         let edits: Vec<Edit> = []
@@ -654,7 +659,8 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
             let f = c.fault.clone()
             if !is_inside(f.file) || is_under(f.file, copies) { continue }
             let old_syntax = f.code == "old_syntax"
-            let rule: Option<Rename> = if f.code == "unbound_name" { rename_in(f.message, rules) } else { .None }
+            let known = rename_in(c, rules)
+            let rule = known.filter({ r => !lost.contains(r.to) })
             let copied = is_needless_copy(f)
             if !old_syntax && !copied && rule.is_none() { continue }
             let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
@@ -674,11 +680,18 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
         let now = check(dir, version)?
         let undone = false
         for e in edits {
-            if now.any({ c => c.fault.file == e.file && still_refused(c.fault, e.names) }) { std.sys.write_text(std.path.join(dir, e.file), e.before)?; undone = true }
+            if now.any({ c => c.fault.file == e.file && still_refused(c, e.names) }) { std.sys.write_text(std.path.join(dir, e.file), e.before)?; undone = true }
             else { for r in changed_lines(e.file, (e.before.clone(), e.after.clone()), "syntax") { repairs.push(Repair { kind: if e.names.any({ n => names_whole(r.after, n) && !names_whole(r.before, n) }) { "rename" } else { "syntax" }, ..r.clone() }) } }
         }
         settle(dir)?
-        if undone { return check(dir, version)? }
+        // Put back only what Blood can't find, and try the rest again.
+        if undone {
+            let before = lost.len()
+            for e in edits { for n in e.names { if !lost.contains(n) && now.any({ c => still_refused(c, [n.clone()]) }) { lost.push(n.clone()) } } }
+            left = check(dir, version)?
+            if lost.len() == before { return left }
+            continue
+        }
         left = now
     }
     left
@@ -691,10 +704,10 @@ priv fn with_modern_line(text: str, number: u64) -> str {
 }
 
 /// The compiler's own suggestion, or else the rule for that name.
-priv fn rename_in(message: str, rules: Vec<Rename>) -> Option<Rename> {
-    let offer = offered_rename(message)
+priv fn rename_in(c: Complaint, rules: Vec<Rename>) -> Option<Rename> {
+    let offer = offered_rename(c.fault.message)
     if offer.is_some() { return offer }
-    let .Some(name) = unbound_name(message) else { return .None }
+    let .Some(name) = c.lost_name() else { return .None }
     rename_for(name, rules)
 }
 
@@ -702,9 +715,9 @@ priv fn rename_in(message: str, rules: Vec<Rename>) -> Option<Rename> {
 struct Edit { file: str, before: str, after: str, names: Vec<str> }
 
 /// Whether the compiler can't find one of `names`, or says the file no longer parses.
-priv fn still_refused(f: Fault, names: Vec<str>) -> bool {
-    if f.code == "syntax_error" { return true }
-    let .Some(name) = unbound_name(f.message) else { return false }
+priv fn still_refused(c: Complaint, names: Vec<str>) -> bool {
+    if c.fault.code == "syntax_error" { return true }
+    let .Some(name) = c.lost_name() else { return false }
     names.any({ n => name == n || name.starts_with("$n.") })
 }
 

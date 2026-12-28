@@ -25,6 +25,38 @@ pub fn unbound_name(message: str) -> Option<str> {
     if parts.before.is_empty() || parts.before.contains(" ") { .None } else { .Some(parts.before) }
 }
 
+/// The whole name that the compiler can't find, or none when `code` is about something else.
+///
+/// The compiler can stop at the part it knows, such as `otel` for `otel.send(x)`, so the rest is read from the
+/// line it shows in `detail`.
+pub fn lost_name(code: str, message: str, detail: str) -> Option<str> {
+    if code != "unbound_name" { return .None }
+    let name = unbound_name(message) ?? message.clone()
+    if name.is_empty() || name.contains(" ") { return .None }
+    let line = only_code(shown_line(detail))
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(line, name, from) catch { std.NotFound => return .Some(name) }
+        let end = at + name.len()
+        from = end
+        if (at > 0 && (is_word(line.byte(at - 1)) || line.byte(at - 1) == '.')) || (end < line.len() && is_word(line.byte(end))) { continue }
+        while end + 1 < line.len() && line.byte(end) == '.' && is_word(line.byte(end + 1)) {
+            end += 1
+            while end < line.len() && is_word(line.byte(end)) { end += 1 }
+        }
+        return .Some(line[at..end].clone())
+    }
+}
+
+/// The line of code in the compiler's text, which it shows as `12 | code`.
+priv fn shown_line(detail: str) -> str {
+    for line in detail.lines() {
+        let parts = std.text.split_once(line, " | ") catch { std.NotFound => continue }
+        if (std.num.parse_u64(parts.before.trim()) ?? 0) > 0 { return parts.after }
+    }
+    ""
+}
+
 /// The rename the compiler offers in its message, when it offers one.
 pub fn offered_rename(message: str) -> Option<Rename> {
     let .Some(from) = unbound_name(message) else { return .None }
@@ -151,12 +183,7 @@ pub fn Note.for_method(message: str, notes: Vec<Note>, rules: Vec<Rename>) -> Op
 
 /// The note about the longest name that the refused line in `detail` uses.
 pub fn Note.for_problem(detail: str, notes: Vec<Note>) -> Option<Note> {
-    let code = ""
-    // The compiler shows the line as `12 | code`.
-    for line in detail.lines() {
-        let parts = std.text.split_once(line, " | ") catch { std.NotFound => continue }
-        if (std.num.parse_u64(parts.before.trim()) ?? 0) > 0 { code = parts.after; break }
-    }
+    let code = shown_line(detail)
     let best: Option<Note> = .None
     let longest: u64 = 0
     for n in notes {

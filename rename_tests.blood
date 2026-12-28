@@ -69,3 +69,11 @@ test "a method that is gone gets the note Blood wrote for the type's old name" {
     assert Note.for_method("no method `.insert` on `std.BitSet`", notes, []).is_none()
     assert Note.for_method("expected `u64`, found `str`", notes, rules).is_none()
 }
+
+test "the whole name is read from the line when the compiler names a part" {
+    let detail = "[load] rejected\n  |\n4 | pub fn a(b: u16) -> bool { otel.is_ok(b) }"
+    assert lost_name("unbound_name", "otel", detail) == .Some("otel.is_ok")
+    assert lost_name("unbound_name", "otel.is_ok is not bound; renamed to otel.http.is_ok in 0.0.26", detail) == .Some("otel.is_ok")
+    assert lost_name("unbound_name", "tel", detail) == .Some("tel")
+    assert lost_name("dot_call", "otel", detail).is_none() && lost_name("unbound_name", "two words", detail).is_none()
+}
