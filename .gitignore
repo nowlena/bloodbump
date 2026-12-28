@@ -11,3 +11,5 @@
 *.db-*
 /dist/
 /node_modules/
+/site/dist/
+/build-site

@@ -1,0 +1,111 @@
+namespace site
+
+pub fn home(files: Files, r: Release) -> web.Document {
+    let summary = "One command moves a Blood project to the newest version, repairs what the compiler can confirm, and lists exactly what is left to edit."
+    let about = About {
+        title: "Bloodbump: upgrade Blood projects to the newest version",
+        description: summary.clone(), path: "/", facts: program_facts(summary),
+    }
+    document(files, about) { v =>
+        v.div { v =>
+            v.class("hero wrap")
+            v.h1 { v => v.span { v => v.text("Blood moved. ") }; v.span { v => v.text("Bring your project with it.") } }
+            paragraph("One command upgrades the project, repairs what the compiler can confirm, and lists exactly what is left to edit.", mut v)
+        }
+        pulse(r, mut v)
+        v.section { v =>
+            v.class("band")
+            v.div { v =>
+                v.class("wrap pair")
+                copy_box("Tell your coding agent", PROMPT, mut v)
+                copy_box("Or install it yourself", INSTALL, mut v)
+            }
+        }
+        v.section { v =>
+            v.class("wrap")
+            v.h2 { v =>
+                v.text("What ")
+                v.a(r.path()) { v => v.class("more"); v.text(r.version) }
+                v.text(" did to ${r.total()} public projects")
+            }
+            paragraph("Each one was compiled on ${r.compared_with} and then on ${r.version}.", mut v)
+            counts(r, mut v)
+            cause_table(r, mut v)
+            v.p { v => v.a(r.path()) { v => v.class("more"); v.text("See every cause with its fix") } }
+        }
+        v.section { v =>
+            v.class("band")
+            v.div { v =>
+                v.class("wrap split")
+                v.div { v =>
+                    v.h2 { v => v.text("The compiler decides what stays") }
+                    paragraph("Bloodbump runs Blood's own rewrite first, then tries small edits where the compiler points. It keeps an edit only if the compiler then accepts it. If not, it puts the line back and leaves the problem for you, with advice.", mut v)
+                }
+                change(r.causes[0].examples[0], mut v)
+            }
+        }
+        v.section { v =>
+            v.class("wrap split")
+            v.h2 { v => v.text("Upgrading takes more than fixing code") }
+            v.dl { v =>
+                point("It finds your version", "Many projects name their Blood version only in a script or a CI file. Bloodbump reads it from there, then checks that the project really passes on it before changing anything.", mut v)
+                point("It lists every other place to update", "You get each file and line that still names the old version, with the new release's commit and checksums to paste in.", mut v)
+                point("It handles copied packages", "If your project keeps its own copies of Blood's packages, it tells you which new ones the release needs.", mut v)
+                point("Your code stays with you", "It never commits, pushes or uploads anything. Undo an upgrade with Git.", mut v)
+            }
+        }
+    }
+}
+
+priv fn point(title: str, text: str, mut v: web.View<web.NoMsg>) {
+    v.dt { v => v.text(title) }
+    v.dd { v => v.text(text) }
+}
+
+/// The line that jumps when a release breaks things and settles higher. Phones get a narrower drawing,
+/// so its labels stay readable.
+priv fn pulse(r: Release, mut v: web.View<web.NoMsg>) {
+    let label = "A flat line at Blood ${r.compared_with} that jumps at ${r.version}, where ${r.broke} of ${r.still_work + r.broke} projects broke, and settles higher at 0.0.25"
+    let note = "${r.broke} of ${r.still_work + r.broke} broke"
+    v.svg("0 0 1280 380") { v =>
+        v.class("pulse wide"); v.role("img"); v.aria_label(label)
+        v.svg_path_with("M0 300H430C560 300 540 60 620 60S700 190 800 190H1280V380H0z") { v => v.class("fill") }
+        v.svg_path_with("M0 300H430C560 300 540 60 620 60S700 190 800 190H1280") { v => v.class("line"); v.attr("pathLength", "1") }
+        mark("60", "350", r.compared_with, mut v)
+        mark("576", "250", r.version, mut v)
+        v.svg_text { v => v.attr("x", "576"); v.attr("y", "284"); v.class("note"); v.text(note) }
+        mark("1050", "240", "0.0.25", mut v)
+    }
+    v.svg("0 0 390 260") { v =>
+        v.class("pulse narrow"); v.role("img"); v.aria_label(label)
+        v.svg_path_with("M0 190H90C150 190 140 30 176 30S214 120 262 120H390V260H0z") { v => v.class("fill") }
+        v.svg_path_with("M0 190H90C150 190 140 30 176 30S214 120 262 120H390") { v => v.class("line"); v.attr("pathLength", "1") }
+        mark("24", "226", r.compared_with, mut v)
+        mark("146", "172", r.version, mut v)
+        v.svg_text { v => v.attr("x", "146"); v.attr("y", "194"); v.class("note"); v.text(note) }
+        mark("300", "156", "0.0.25", mut v)
+    }
+}
+
+priv fn mark(x: str, y: str, text: str, mut v: web.View<web.NoMsg>) {
+    v.svg_text { v => v.attr("x", x); v.attr("y", y); v.text(text) }
+}
+
+priv fn cause_table(r: Release, mut v: web.View<web.NoMsg>) {
+    table(["First cause", "Projects", "Fixed for you", "The fix"], mut v) { v =>
+        for c in r.causes {
+            v.tr { v =>
+                v.role("row")
+                row_name(mut v) { v => v.text(c.name) }
+                marked_cell("Projects", "${c.projects}", "bad", mut v)
+                marked_cell("Fixed for you", "${c.fixed}", fixed_kind(c.fixed), mut v)
+                cell("The fix", c.fix, mut v)
+            }
+        }
+    }
+}
+
+/// What the program is, for search engines. It has no ratings, because nobody has rated it.
+priv fn program_facts(about: str) -> str {
+    "{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":\"https://bloodbump.com/#site\",\"name\":\"Bloodbump\",\"url\":\"https://bloodbump.com/\"},{\"@type\":\"SoftwareApplication\",\"name\":\"Bloodbump\",\"url\":\"https://bloodbump.com/\",\"description\":${std.json.encode(about)},\"applicationCategory\":\"DeveloperApplication\",\"operatingSystem\":\"Linux, macOS\",\"license\":\"$SOURCE/blob/main/LICENSE\",\"sameAs\":\"$SOURCE\",\"offers\":{\"@type\":\"Offer\",\"price\":\"0\",\"priceCurrency\":\"USD\"}}]}"
+}

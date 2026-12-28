@@ -1,0 +1,282 @@
+namespace site
+
+const SOURCE: str = "https://github.com/nowlena/bloodbump"
+const PROMPT: str = "Upgrade this project to the newest Blood. Read https://bloodbump.com/llms.txt first."
+const INSTALL: str = "curl -fsSL https://bloodbump.com/install.sh | sh"
+
+/// Addresses of files whose names change with their content.
+pub struct Files { pub css: str, pub origin: str }
+
+pub struct About {
+    pub title: str
+    pub description: str
+    pub path: str
+    /// What the page is about, for search engines, as schema.org JSON.
+    pub facts: str = ""
+    /// The same page as Markdown and as JSON.
+    pub markdown: str = ""
+    pub json: str = ""
+    /// Whether search engines should leave this page out.
+    pub unlisted: bool = false
+}
+
+/// Wraps a page in the header and footer every page shares.
+pub fn document(files: Files, about: About, body: (mut web.View<web.NoMsg>) -> ()) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    let newest = releases()[0].clone()
+    v.a("#content") { v => v.class("skip"); v.text("Skip to content") }
+    v.header { v =>
+        v.class("top wrap")
+        v.a("/") { v =>
+            v.class("logo")
+            v.aria_label("Bloodbump home")
+            v.svg("0 0 100 50") { v => v.aria_hidden(); v.svg_path("M4 42H30C46 42 42 7 52 7S60 26 72 26H96") }
+            v.span { v => v.text("bloodbump") }
+        }
+        v.nav { v =>
+            v.aria_label("Main")
+            for (path, name) in [(newest.path(), "What broke"), ("/agents/", "For agents")] {
+                v.a(path) { v =>
+                    if path == about.path { v.aria("current", "page") }
+                    // The list of releases is in the same part of the site, though it isn't this link's page.
+                    else if about.path == "/releases/" && path.starts_with(about.path) { v.aria("current", "true") }
+                    v.text(name)
+                }
+            }
+            v.a(SOURCE) { v => v.text("Source") }
+        }
+    }
+    v.main_el { v => v.id("content"); body(mut v) }
+    v.footer { v =>
+        v.div { v =>
+            v.class("wrap foot")
+            v.p { v =>
+                v.text("Built with ")
+                v.a("https://github.com/anomalyco/blood") { v =>
+                    v.attr("target", "_blank"); v.attr("rel", "noopener")
+                    v.text("Blood")
+                    v.span { v => v.class("heard"); v.text(" (opens in a new tab)") }
+                }
+                v.text(". An independent project, not made by the Blood team.")
+            }
+            v.p { v =>
+                v.a("/llms.txt") { v => v.text("llms.txt") }
+                v.a("/releases/${newest.version}.json") { v => v.text("JSON") }
+                v.a("$SOURCE/blob/main/LICENSE") { v => v.text("MIT license") }
+            }
+        }
+    }
+    let address = "${files.origin}${about.path}"
+    let h = web.Head.new(about.title)
+    h.description = about.description.clone()
+    if about.unlisted { h.robots = "noindex" } else { h.canonical = address.clone() }
+    h.theme_color = "#0b0b0c"
+    h.color_scheme = "dark"
+    h.favicon_ico("/favicon.ico")
+    h.favicon_svg("/favicon.svg")
+    h.apple_touch_icon("/apple-touch-icon.png")
+    h.preload_font("/fonts/martian-mono.woff2")
+    h.llms_txt("/llms.txt")
+    h.stylesheet(files.css)
+    if !about.facts.is_empty() { h.add_json_ld(about.facts) }
+    if !about.markdown.is_empty() { h.alternate(about.markdown, "text/markdown", "Markdown") }
+    if !about.json.is_empty() { h.alternate(about.json, "application/json", "JSON") }
+    h.og = web.OgMeta {
+        site_name: "Bloodbump", title: about.title.clone(), description: about.description.clone(), url: address,
+        image: "${files.origin}/share.png", image_type: "image/png", image_width: "1200", image_height: "630",
+        image_alt: "Bloodbump. Blood moved. Bring your project with it.",
+    }
+    h.twitter = web.TwitterMeta { title: about.title.clone(), description: about.description.clone(), image: "${files.origin}/share.png" }
+    web.Document.from_view(move h, v)
+}
+
+/// A command with a button that copies it.
+pub fn copy_box(label: str, text: str, mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("copy")
+        let id = label.replace(" ", "-")
+        v.h2 { v => v.id(id); v.text(label) }
+        v.div { v =>
+            v.class("copy-box")
+            v.code { v => colored(text, mut v) }
+            v.button { v =>
+                v.type_attr("button")
+                // The name changes from "Copy" to "Copied", and `live` has screen readers say so.
+                v.aria("describedby", id)
+                v.aria("live", "polite")
+                v.client_copy(text, "Copied")
+                v.text("Copy")
+            }
+        }
+    }
+}
+
+/// The kind of each word in a line to copy: `url`, `quiet` for flags and pipes, `cmd` for programs, or empty.
+///
+/// Only a line that starts with a program we name is read as a shell command. Anything else is prose.
+pub fn word_kinds(text: str) -> Vec<str> {
+    let words = text.split(" ")
+    let shell = words[0] == "curl"
+    let kinds: Vec<str> = []
+    let program = shell
+    for w in words {
+        let kind = if w.starts_with("https://") { "url" }
+            else if shell && (w.starts_with("-") || w == "|") { "quiet" }
+            else if program { "cmd" }
+            else { "" }
+        kinds.push(kind)
+        program = shell && w == "|"
+    }
+    kinds
+}
+
+priv fn colored(text: str, mut v: web.View<web.NoMsg>) {
+    let words = text.split(" ")
+    let kinds = word_kinds(text)
+    for i in 0..words.len() {
+        if i > 0 { v.text(" ") }
+        if kinds[i].is_empty() { v.text(words[i]) } else { v.span { v => v.class(kinds[i]); v.text(words[i]) } }
+    }
+}
+
+/// A piece of JSON and its kind: `key`, `string`, `number`, or `quiet` for everything between them.
+@derive(Eq, Show)
+pub struct Token { pub kind: str, pub text: str }
+
+/// Splits JSON into keys, strings, numbers and the marks between them. Joined again, the pieces are the same text.
+pub fn json_tokens(text: str) -> Vec<Token> {
+    let tokens: Vec<Token> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        let kind = "quiet"
+        if text.byte(at) == '"' {
+            at += 1
+            while at < text.len() && text.byte(at) != '"' { at += if text.byte(at) == '\\' { 2 } else { 1 } }
+            at = std.num.min(at + 1, text.len())
+            kind = if at < text.len() && text.byte(at) == ':' { "key" } else { "string" }
+        }
+        else if is_plain_value(text.byte(at)) {
+            while at < text.len() && is_plain_value(text.byte(at)) { at += 1 }
+            kind = "number"
+        }
+        else {
+            while at < text.len() && text.byte(at) != '"' && !is_plain_value(text.byte(at)) { at += 1 }
+        }
+        tokens.push(Token { kind, text: text[start..at].clone() })
+    }
+    tokens
+}
+
+/// Whether `c` can be part of a number, or of `true`, `false` or `null`, which are colored like one.
+priv fn is_plain_value(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-' || c == '.' }
+
+pub fn json(text: str, mut v: web.View<web.NoMsg>) {
+    for t in json_tokens(text) { v.span { v => v.class(t.kind); v.text(t.text) } }
+}
+
+/// Code before and after a fix. The signs are text, so the change doesn't rely on color,
+/// and screen readers, which often skip signs, hear a word in their place.
+pub fn change(e: Example, mut v: web.View<web.NoMsg>) {
+    v.figure { v =>
+        v.class("change")
+        v.figcaption { v => v.text(e.title) }
+        v.pre { v =>
+            v.tabindex("0"); v.role("group")
+            v.aria_label("${e.title}: before and after")
+            let (old, new) = (e.before.lines(), e.after.lines())
+            // An example that replaces a line has one line on each side.
+            let was = if old.len() == 1 && new.len() == 1 { old[0].clone() } else { "" }
+            for line in new {
+                if old.contains(line) { v.span { v => v.text("  $line\n") }; continue }
+                let (from, to) = changed_part(was, line)
+                if !was.is_empty() {
+                    let (gone_from, gone_to) = changed_part(line, was)
+                    v.span { v => v.class("minus"); marked("- ", was, "del", gone_from, gone_to, mut v) }
+                }
+                v.span { v => v.class("plus"); marked("+ ", line, "ins", from, to, mut v) }
+            }
+        }
+    }
+}
+
+/// Where `line` differs from `other`: everything between what they share at the start and at the end.
+pub fn changed_part(other: str, line: str) -> (u64, u64) {
+    let shortest = std.num.min(other.len(), line.len())
+    let start: u64 = 0
+    while start < shortest && other.byte(start) == line.byte(start) { start += 1 }
+    let end: u64 = 0
+    while end < shortest - start && other.byte(other.len() - 1 - end) == line.byte(line.len() - 1 - end) { end += 1 }
+    (start, line.len() - end)
+}
+
+priv fn marked(sign: str, line: str, tag: str, from: u64, to: u64, mut v: web.View<web.NoMsg>) {
+    v.el("i") { v => v.class("heard"); v.text(if tag == "del" { "Before: " } else { "After: " }) }
+    v.el("b") { v => v.aria_hidden(); v.text(sign) }
+    v.text(line[..from].clone())
+    if to > from { v.el(tag) { v => v.text(line[from..to].clone()) } }
+    v.text("${line[to..]}\n")
+}
+
+/// A table with named columns. Phones lay its rows out as blocks, which makes some browsers forget
+/// that it is a table, so every part also has its role.
+pub fn table(columns: [str], mut v: web.View<web.NoMsg>, rows: (mut web.View<web.NoMsg>) -> ()) {
+    v.table { v =>
+        v.role("table")
+        v.thead { v =>
+            v.role("rowgroup")
+            v.tr { v => v.role("row"); for name in columns { v.th { v => v.role("columnheader"); v.attr("scope", "col"); v.text(name) } } }
+        }
+        v.tbody { v => v.role("rowgroup"); rows(mut v) }
+    }
+}
+
+/// The heading of a row.
+pub fn row_name(mut v: web.View<web.NoMsg>, body: (mut web.View<web.NoMsg>) -> ()) {
+    v.th { v => v.role("rowheader"); v.attr("scope", "row"); body(mut v) }
+}
+
+/// `label` is shown beside the value on phones, where the heading row is out of sight.
+pub fn cell(label: str, text: str, mut v: web.View<web.NoMsg>) { v.td { v => v.role("cell"); v.data("label", label); v.text(text) } }
+
+/// Like `cell`, with the value colored by what it means: `good`, `todo` or `bad`.
+pub fn marked_cell(label: str, text: str, kind: str, mut v: web.View<web.NoMsg>) {
+    v.td { v => v.role("cell"); v.data("label", label); v.span { v => v.class(kind); v.text(text) } }
+}
+
+/// The color for how many projects were fixed.
+pub fn fixed_kind(fixed: u64) -> str { if fixed == 0 { "todo" } else { "good" } }
+
+pub fn paragraph(text: str, mut v: web.View<web.NoMsg>) { v.p { v => v.text(text) } }
+
+/// Each result as a number and a heartbeat trace with one beat for every project.
+pub fn counts(r: Release, mut v: web.View<web.NoMsg>) {
+    v.ul { v =>
+        // Safari stops calling it a list once its bullets are hidden.
+        v.class("counts"); v.role("list")
+        count(r.still_work, "still work", "steady", "h3l2 -9l2 9h3", mut v)
+        count(r.broke, "broke", "spike", "h2l2 -17l3 25l1 -8h2", mut v)
+        count(r.already_broken, "already broken", "flat", "h6m4 0", mut v)
+        count(r.not_judged, "not judged", "faint", "m3 0h3m4 0", mut v)
+    }
+}
+
+priv fn count(n: u64, label: str, kind: str, beat: str, mut v: web.View<web.NoMsg>) {
+    v.li { v =>
+        v.class(kind)
+        v.p { v => v.strong { v => v.text("$n") }; v.text(" $label") }
+        v.div { v =>
+            v.class("beats")
+            v.aria_hidden()
+            // Groups of ten can wrap on a small screen, and are easy to count.
+            let left = n
+            while left > 0 {
+                let group = std.num.min(left, 10)
+                let path = "M0 20"
+                for _i in 0..group { path.push(beat) }
+                v.svg("0 0 ${group * 10} 32") { v => v.class("ten n$group"); v.svg_path(path) }
+                left -= group
+            }
+        }
+    }
+}

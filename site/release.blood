@@ -1,0 +1,93 @@
+namespace site
+
+/// One reason projects stopped compiling, and how to fix it.
+@derive(std.Json, Eq, Show)
+pub struct Cause {
+    pub name: str
+    /// Projects where this was the first problem.
+    pub projects: u64
+    /// Of those, how many `bloodbump upgrade` got compiling with no other help, counting Blood's own rewrite.
+    pub fixed: u64
+    pub why: str
+    /// The fix in a few words.
+    pub fix: str
+    pub examples: Vec<Example>
+}
+
+/// Code that a version refuses, and the same code fixed.
+@derive(std.Json, Eq, Show)
+pub struct Example { pub title: str, pub before: str, pub after: str }
+
+/// What a Blood version did to the public projects that were checked.
+@derive(std.Json, Eq, Show)
+pub struct Release {
+    pub version: str
+    pub compared_with: str
+    pub checked_on: str
+    pub still_work: u64
+    pub broke: u64
+    pub already_broken: u64
+    pub not_judged: u64
+    /// Of those that broke, how many Blood's own rewrite got compiling.
+    pub fixed_by_rewrite: u64
+    pub causes: Vec<Cause>
+}
+
+pub fn Release.total(r: Release) -> u64 { r.still_work + r.broke + r.already_broken + r.not_judged }
+
+pub fn Release.path(r: Release) -> str { "/releases/${r.version}/" }
+
+/// How many of the broken projects `bloodbump upgrade` got compiling with no other help.
+pub fn Release.fixed(r: Release) -> u64 {
+    let n: u64 = 0
+    for c in r.causes { n += c.fixed }
+    n
+}
+
+/// Every release that was checked, newest first. Add a new one at the front.
+pub fn releases() -> Vec<Release> { [blood_0_0_24()] }
+
+/// The figures in `reports/0.0.24.md`. Change both together.
+pub fn blood_0_0_24() -> Release {
+    Release {
+        version: "0.0.24", compared_with: "0.0.23", checked_on: "2026-12-28",
+        still_work: 76, broke: 23, already_broken: 10, not_judged: 11, fixed_by_rewrite: 6,
+        causes: [
+            Cause {
+                name: "Stricter ownership", projects: 11, fixed: 6,
+                why: "Taking an owned part out of a borrowed value must now be written as a copy.",
+                fix: "Add .clone() where the compiler points",
+                examples: [
+                    Example {
+                        title: "Copying the rest of a borrowed struct",
+                        before: "for s in all { return .Some(Screen { scale: 2, ..s }) }",
+                        after: "for s in all { return .Some(Screen { scale: 2, ..s.clone() }) }",
+                    },
+                    Example {
+                        title: "Moving a field out of a loop item",
+                        before: "for p in parts { out.push(Part { mesh: move p.mesh, n: p.n }) }",
+                        after: "for p in parts { out.push(Part { mesh: p.mesh.clone(), n: p.n }) }",
+                    },
+                ],
+            },
+            Cause {
+                name: "ui.motion became motion", projects: 7, fixed: 6,
+                why: "The animation code moved out of ui into a package of its own. Blood's own rewrite handles this, and Bloodbump runs it for you.",
+                fix: "Use the new names",
+                examples: [Example { title: "The new name", before: "ui.motion.Spring { duration: 0.2, bounce: 0.0 }", after: "motion.Spring { duration: 0.2, bounce: 0.0 }" }],
+            },
+            Cause {
+                name: "otel moved or was removed", projects: 3, fixed: 0,
+                why: "Some names moved to std.log. Others are gone, and Blood's notes give a replacement for each.",
+                fix: "Follow Blood's upgrade notes",
+                examples: [Example { title: "A name that moved", before: "otel.TraceId", after: "std.log.TraceId" }],
+            },
+            Cause {
+                name: "An enum gained a case", projects: 2, fixed: 0,
+                why: "std.sys.IoKind gained NotPermitted, so a match that names every case is no longer complete. The fix doesn't compile on 0.0.23, so make it after upgrading.",
+                fix: "Add the missing match arm",
+                examples: [Example { title: "A match on std.sys.IoKind", before: ".Other { code } => retry(code),", after: ".Other { code } => retry(code),\n.NotPermitted => stop()," }],
+            },
+        ],
+    }
+}

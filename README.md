@@ -135,6 +135,15 @@ bloodbump compare --old 0.0.24 --new 0.0.25 --projects list.txt --toolchains "$H
 
 Each line of the list is `owner/name commit [folder]`. Findings are in [`reports`](reports).
 
+## The website
+
+[`site`](site) holds bloodbump.com. It is written in Blood with
+[blood-web](https://github.com/anomalyco/blood-web), and builds to plain files.
+
+```sh
+(cd site && blood pkg fetch && blood build site.main -o ../build-site) && ./build-site   # writes site/dist
+```
+
 ## Staying current
 
 This repository upgrades itself. Several times a day, [`stay-current.yml`](.github/workflows/stay-current.yml)

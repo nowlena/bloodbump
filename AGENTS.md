@@ -16,6 +16,12 @@ After every edit, run all of these. They must pass with no lint findings:
 blood check && blood test && blood lint && blood build bloodbump.main -o ./bloodbump
 ```
 
+The website is a package of its own. After editing `site/`, run this and look at `site/dist`:
+
+```sh
+(cd site && blood check && blood test && blood lint && blood build site.main -o ../build-site) && ./build-site
+```
+
 ## Where things are
 
 | File | Purpose |
@@ -29,6 +35,9 @@ blood check && blood test && blood lint && blood build bloodbump.main -o ./blood
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
+| `site/release.blood` | What each release broke, as shown on the site. Keep it the same as `reports/` |
+| `site/pages.blood`, `site/home.blood`, `site/layout.blood` | The pages of bloodbump.com, and `/llms.txt` |
+| `site/vendor/` | blood-web's copy script, from the commit in `site/package.blood`. Change both together |
 | `scripts/install.sh` | What people run to install the program |
 | `scripts/package.sh` | Builds the program for one system; the release job runs it |
 | `scripts/smoke.sh` | Upgrades a small broken project from start to finish |
@@ -48,7 +57,7 @@ make it. GitHub checks them too, and pull request titles.
 
 ## Rules
 
-- The JSON fields, status names and exit codes are what agents rely on. Change them only with the README.
+- The JSON fields, status names and exit codes are what agents rely on. Change them only with the README and `site/pages.blood`.
 - Every stop must say what to do next and whether files changed.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
 - Never run code from a compared project. Only `blood check`, inside the sandbox.

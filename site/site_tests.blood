@@ -1,0 +1,61 @@
+namespace site
+
+test "the causes account for every project that broke" {
+    let r = blood_0_0_24()
+    let (n, fixed): (u64, u64) = (0, 0)
+    for c in r.causes { n += c.projects; fixed += c.fixed; assert c.fixed <= c.projects }
+    assert n == r.broke
+    assert r.total() == 120
+    assert fixed == 12
+}
+
+test "llms.txt has every status and step" {
+    let text = llms_text(blood_0_0_24())
+    for s in statuses() { assert text.contains("`${s.name}`") }
+    for s in steps() { assert text.contains(s) }
+}
+
+test "only the characters that changed are marked" {
+    let (before, after) = ("{ scale: 2, ..s }", "{ scale: 2, ..s.clone() }")
+    let (from, to) = changed_part(before, after)
+    assert after[from..to] == ".clone()"
+    let (a, b) = changed_part("motion.Spring", "ui.motion.Spring")
+    assert "ui.motion.Spring"[a..b] == "ui."
+    let (c, d) = changed_part("ui.motion.Spring", "motion.Spring")
+    assert c == d
+    assert changed_part("", "new") == (0, 3)
+}
+
+test "a command is colored by its parts, and prose only by its address" {
+    assert word_kinds("curl -fsSL https://a.b/c | sh") == ["cmd", "quiet", "url", "quiet", "cmd"]
+    assert word_kinds("Read https://a.b/c first.") == ["", "url", ""]
+}
+
+test "JSON is split into keys, strings and numbers without losing any of it" {
+    let text = "{ \"a\": \"x: \\\"y\\\"\", \"n\": 12 }"
+    let tokens = json_tokens(text)
+    let joined = ""
+    let kinds: Vec<str> = []
+    for t in tokens {
+        joined.push(t.text)
+        if t.kind != "quiet" { kinds.push(t.kind.clone()) }
+    }
+    assert joined == text
+    assert kinds == ["key", "string", "key", "number"]
+}
+
+test "search engines list every page but the missing one" {
+    let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
+    let r = blood_0_0_24()
+    for page in [home(files, r), releases_page(files, releases()), release_page(files, r), agents_page(files)] {
+        let html = page.render()
+        assert html.contains("rel=\"canonical\"") && !html.contains("noindex")
+    }
+    let missing = missing_page(files).render()
+    assert missing.contains("noindex") && !missing.contains("rel=\"canonical\"")
+}
+
+test "the list of releases links to each one" {
+    let html = releases_page(Files { css: "/s.css", origin: "https://bloodbump.com" }, releases()).render()
+    for r in releases() { assert html.contains("href=\"${r.path()}\"") }
+}

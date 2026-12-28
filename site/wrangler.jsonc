@@ -1,0 +1,6 @@
+{
+  // Cloudflare serves site/dist as plain files.
+  "name": "bloodbump",
+  "compatibility_date": "2026-12-28",
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+}

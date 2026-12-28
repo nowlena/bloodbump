@@ -1,0 +1,51 @@
+/// Builds bloodbump.com into `site/dist`, or into the folder given as the first argument.
+///
+/// Run it from the top of the repository.
+namespace site
+
+const ORIGIN: str = "https://bloodbump.com"
+
+priv fn build(out: str) -> web_build.BuildReport needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = web_build.Site.new(out)
+    s.origin = ORIGIN.clone()
+    s.public_dir = "site/public"
+    s.runtime_file = "site/vendor/blood-dom.min.js"
+    s.emit_manifest = false
+    s.emit_cf_headers = false
+    let files = Files { css: s.add_asset("styles.css", "site/styles.css")?, origin: ORIGIN.clone() }
+    let all = releases()
+    let latest = all[0]
+    s.add_page("/", home(files, latest))
+    s.add_page("/releases/", releases_page(files, all))
+    s.add_page("/agents/", agents_page(files))
+    s.add_page("/404.html", missing_page(files))
+    s.add_raw_file("install.sh", "scripts/install.sh")?
+    s.add_raw("llms.txt", llms_text(latest))
+    // The programs are files of the newest GitHub release.
+    s.add_raw("_redirects", "/download/* $SOURCE/releases/latest/download/:splat 302\n")
+    // Search engines should show the page, not the plain copies of it made for programs.
+    let headers = web.cloudflare_headers()
+    headers.push("\n\n/fonts/*\n  Cache-Control: public, max-age=2592000\n")
+    for r in all {
+        s.add_page(r.path(), release_page(files, r))
+        s.add_raw("releases/${r.version}.json", std.json.encode(r))
+        s.add_raw_file("releases/${r.version}.md", "reports/${r.version}.md")?
+        for ext in ["md", "json"] { headers.push("\n/releases/${r.version}.$ext\n  Link: <$ORIGIN${r.path()}>; rel=\"canonical\"\n") }
+    }
+    s.add_raw("_headers", headers)
+    s.build()?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let out = if args.len() > 1 { args[1].clone() } else { "site/dist" }
+        try {
+            let report = build(out)?
+            std.sys.Stdio.write_out(report.format_table())?
+            0
+        } catch {
+            e => { std.sys.Stdio.eprintln("The site was not built: $e"); 1 }
+        }
+    }
+}
