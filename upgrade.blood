@@ -388,7 +388,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
         return result
     }
     if !run_tests {
-        result.next = "`blood check` passes. Tests were skipped, so run `blood test`. Then ${lowered(result.next)}$others"
+        result.next = "${skipped_tests(result.next)}$others"
         return result
     }
     std.sys.Stdio.eprintln("testing on $to")
@@ -453,6 +453,13 @@ priv fn try_tests(dir: str, version: str, mut strays: Vec<str>) -> Tested needs 
     let output = "${answer.stdout}\n${answer.stderr}"
     let state = if answer.status is .Code(0) { "passed" } else if has_no_tests(output) { "none" } else if needs_clang(output) { "no_clang" } else { "failed" }
     Tested { state, output }
+}
+
+/// What to do after a run without tests. `next` is what a run with passing tests would have said.
+pub fn skipped_tests(next: str) -> str {
+    let done = "Nothing is left to fix. "
+    let rest = if next.starts_with(done) { next[done.len()..].clone() } else { "Then ${lowered(next)}" }
+    "`blood check` passes. Tests were skipped, so run `blood test`. $rest"
 }
 
 /// `sentence` with a small first letter, to follow other words.

@@ -199,3 +199,9 @@ test "a name from a package that is gone says where its parts went" {
     // The project still has the package, so only a part of it can be gone.
     assert with_notes([lost.clone()], notes, [], "name: \"log.otlp\"")[0].advice.is_empty()
 }
+
+test "a run without tests asks for them before anything else" {
+    let ask = "`blood check` passes. Tests were skipped, so run `blood test`. "
+    assert skipped_tests("Nothing is left to fix. If you made changes, commit them.") == "${ask}If you made changes, commit them."
+    assert skipped_tests("Review the changes.") == "${ask}Then review the changes."
+}
