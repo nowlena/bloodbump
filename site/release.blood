@@ -63,8 +63,8 @@ pub fn blood_0_0_26() -> Release {
         still_work: 154, broke: 61, already_broken: 41, not_judged: 9, fixed_by_rewrite: 2,
         causes: [
             Cause {
-                name: "Names that moved or are gone", projects: 22, fixed: 9,
-                why: "Terminal colors, window sizes, byte writers and others have new names, and many now live in a package of their own. Bloodbump renames them, then declares that package too.",
+                name: "Names that moved or are gone", projects: 22, fixed: 10,
+                why: "Terminal colors, window sizes, byte writers and others have new names, and many now live in a package of their own. Bloodbump renames them, then declares that package too. It also takes out packages that are gone for good.",
                 fix: "Use the new name, and declare its package",
                 examples: [
                     Example { title: "A window size", before: "initial_size: ui.app.Size { w: 1180.0, h: 740.0 }", after: "initial_size: ui.Size { w: 1180.0, h: 740.0 }" },

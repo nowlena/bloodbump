@@ -47,18 +47,18 @@ pub fn bloodshot() -> Upgraded {
         name: "Bloodshot", repo: "https://github.com/anomalyco/bloodshot",
         commit: "c3226e3b375bb0b9acabe508093c81f6b97066c8", checked_on: "2026-12-28",
         about: "Anomaly's film studio in code", lines: "427,129", from: "0.0.23", to: "0.0.26",
-        summary: "Changing only the version leaves 79 errors. Bloodbump repaired 156 lines in about a minute and a half and left two to write by hand. With those two lines, it compiles.",
-        repaired: 156, by_hand: 2, highlight: ("156", "repaired for you"),
+        summary: "Changing only the version leaves 79 errors. Bloodbump repaired 152 lines in about a minute and a half and left two to write by hand. With those two lines, it compiles.",
+        repaired: 152, by_hand: 2, highlight: ("152", "repaired for you"),
         steps: [
             "Run `bloodbump upgrade`. It stops before changing anything, because Bloodshot keeps its own copies of Blood's packages. It lists each place that names the old version, and says that 0.0.26 also needs `pkg/gpu`.",
             "Update the settings shown below, then run Bloodshot's own setup script to copy the new packages.",
-            "Run `bloodbump upgrade --from 0.0.26 --to 0.0.26`. It repairs 156 lines and explains the two that are left.",
+            "Run `bloodbump upgrade --from 0.0.26 --to 0.0.26`. It repairs 152 lines and explains the two that are left.",
             "Write those two lines and run the same command again. It compiles.",
         ],
         repairs_why: "The compiler accepted every one of these edits. Blood's own rewrite handles the first three kinds and leaves 21 errors. Bloodbump goes on to fix the last two kinds, which leaves two.",
         repairs: [
             Repaired {
-                name: "Motion moved out of ui", lines: 122,
+                name: "Motion moved out of ui", lines: 118,
                 why: "Springs, poses and settling now live in a namespace of their own.",
                 example: Example { title: "src/core/dsl.blood, line 19", before: "pub fn spring_snappy() -> ui.motion.Spring {", after: "pub fn spring_snappy() -> motion.Spring {" },
             },

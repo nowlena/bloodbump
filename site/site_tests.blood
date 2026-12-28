@@ -8,7 +8,7 @@ test "the causes account for every project that broke" {
     }
     assert blood_0_0_24().total() == 120 && blood_0_0_24().fixed() == 12
     assert blood_0_0_25().total() == 219
-    assert blood_0_0_26().total() == 265 && blood_0_0_26().fixed() == 30
+    assert blood_0_0_26().total() == 265 && blood_0_0_26().fixed() == 31
 }
 
 test "llms.txt has every status and step" {
