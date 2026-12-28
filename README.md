@@ -36,6 +36,8 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
    run, and `rewritten` counts the lines that `blood rewrite` changed before them. Look first at repairs whose
    `kind` is `clone`: each copies data, which matters in code that runs often.
 
+[`PATTERNS.md`](PATTERNS.md) shows the best fix for each kind of problem, with code that was run on both versions.
+
 `problems[].line` is where the refused code starts, so the edit can belong further down. `detail` shows
 the code. `notes` is the path to Blood's own release notes for the new version. Read them when `advice`
 isn't enough.

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Checks that every example in PATTERNS.md does what it says, on the Blood versions it names.
+
+The line that opens an example says how it goes on each version:
+
+    ```blood 0.0.25=pass 0.0.26=view_escapes before=loop
+
+`pass` means that it compiles and its tests pass. `test-fails` means that it compiles and a test fails.
+`package-gone` means that Blood no longer has a package it lists.
+Anything else is the compiler's code for the refusal. With `before=NAME`, Bloodbump must turn the example
+into the one marked `after=NAME`. A line such as `// file: lib/package.blood` starts another file.
+
+Run it from the top folder, after building ./bloodbump. It needs Blood, Git, and Clang 16 or newer.
+"""
+import json, os, pathlib, re, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TOOL = str(ROOT / "bloodbump")
+VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def run(folder, version, *command):
+    env = dict(os.environ, BLOOD_TOOLCHAIN=version, BLOOD_JOBS="2")
+    return subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=300)
+
+
+def examples(text):
+    for m in re.finditer(r"^```blood ([^\n]+)\n(.*?)^```$", text, re.S | re.M):
+        words = dict(w.split("=", 1) for w in m[1].split())
+        yield text[: m.start()].count("\n") + 1, words, m[2]
+
+
+def files(code):
+    parts = re.split(r"^// file: (\S+)\n", code, flags=re.M)
+    if len(parts) > 1:
+        assert not parts[0].strip(), "code before the first `// file:`"
+        return {parts[i]: parts[i + 1].strip("\n") + "\n" for i in range(1, len(parts), 2)}
+    name = re.search(r"^namespace (\S+)", code, re.M)[1]
+    deps = "".join(f"    {d}\n" for d in re.findall(r"^// package.blood: (.+)$", code, re.M))
+    return {"package.blood": f'Package {{\n    name: "{name}"\n    version: "0.1.0"\n{deps}}}\n', "example.blood": code}
+
+
+def write(folder, code):
+    for name, text in files(code).items():
+        path = pathlib.Path(folder, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def outcome(code, version):
+    with tempfile.TemporaryDirectory() as folder:
+        write(folder, code)
+        if "source: .Blood" in code:
+            locked = run(folder, version, "blood", "pkg", "lock")
+            if locked.returncode:
+                said = locked.stdout + locked.stderr
+                return "package-gone" if "official package" in said and "not found" in said else "lock failed: " + said[-400:]
+        answer = json.loads(run(folder, version, "blood", "check", "--json", "--all-errors").stdout)
+        if not answer["ok"]:
+            codes = re.findall(r"^\[\w+\] rejected (\w+):", "\n".join(answer["diagnostics"]), re.M)
+            return ",".join(sorted(set(codes))) or str(answer)
+        if not re.search(r'^test "', code, re.M):
+            return "pass"
+        return "pass" if run(folder, version, "blood", "test").returncode == 0 else "test-fails"
+
+
+def upgraded(code, old, new):
+    with tempfile.TemporaryDirectory() as folder:
+        write(folder, code)
+        git = ["git", "-c", "user.name=check", "-c", "user.email=check@example.invalid"]
+        pathlib.Path(folder, ".gitignore").write_text(".blood/\n")
+        if "source: .Blood" in code:
+            run(folder, old, "blood", "pkg", "lock").check_returncode()
+        for args in (["init", "-q", "."], ["add", "-A"], ["commit", "-q", "-m", "Start"]):
+            subprocess.run(git + args, cwd=folder, check=True, capture_output=True)
+        out = run(folder, new, TOOL, "upgrade", "--from", old, "--to", new, "--no-test", "--json").stdout
+        return json.loads(out)["status"], {n: pathlib.Path(folder, n).read_text() for n in files(code)}
+
+
+def main():
+    found = list(examples((ROOT / "PATTERNS.md").read_text()))
+    after = {w["after"]: code for _, w, code in found if "after" in w}
+    for version in {v for _, w, _ in found for v in w if VERSION.match(v)}:
+        if not pathlib.Path.home().joinpath(".blood/toolchains", f"v{version}").exists():
+            subprocess.run(["blood", "toolchain", "install", version], check=True)
+    jobs, wrong = [], []
+    with ThreadPoolExecutor(4) as pool:
+        for line, words, code in found:
+            versions = sorted((v for v in words if VERSION.match(v)), key=lambda v: [int(n) for n in v.split(".")])
+            assert versions, f"line {line} names no version"
+            for v in versions:
+                jobs.append((line, f"on {v}", words[v], pool.submit(outcome, code, v)))
+            if "before" in words:
+                want = ("passes", files(after[words["before"]]))
+                jobs.append((line, "upgraded by Bloodbump", want, pool.submit(upgraded, code, versions[0], versions[-1])))
+    for line, what, want, job in jobs:
+        got = job.result()
+        if got != want:
+            wrong.append(f"PATTERNS.md:{line} {what}\n  wanted {want}\n  got    {got}")
+    print("\n".join(wrong) or f"{len(found)} examples checked in {len(jobs)} ways, all as described")
+    sys.exit(bool(wrong) or not found)
+
+
+main()

@@ -13,7 +13,7 @@ In a new checkout, run `blood pkg fetch` once to download packages.
 After every edit, run all of these. They must pass with no lint findings:
 
 ```sh
-blood check && blood test && blood lint && blood build bloodbump.main -o ./bloodbump
+blood check && blood test && blood lint && blood build bloodbump.main -o ./bloodbump && scripts/check-patterns.py
 ```
 
 The website is a package of its own. After editing `site/`, run this and look at `site/dist`:
@@ -40,6 +40,8 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
+| `PATTERNS.md` | The best fix for each kind of problem. Also served as `/patterns.md` |
+| `scripts/check-patterns.py` | Runs every example in `PATTERNS.md`, and checks that the tool writes the same fixes |
 | `site/release.blood` | What each release broke, as shown on the site. Keep it the same as `reports/` |
 | `site/upgraded.blood` | Example upgrades of named projects. Every figure and line of code comes from a real run |
 | `site/pages.blood`, `site/home.blood`, `site/layout.blood` | The pages of bloodbump.com, and `/llms.txt` |
@@ -67,6 +69,7 @@ make it. GitHub checks them too, and pull request titles.
 - The JSON fields, status names and exit codes are what agents rely on. Change them only with the README and `site/pages.blood`.
 - Every stop must say what to do next and whether files changed.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
+- A new repair or piece of advice gets an example in `PATTERNS.md`. If the script can't prove it, leave it out.
 - Try the fix that copies nothing before the one that copies.
 - A change that compiles goes in `known_changes` only after running the same code on both versions shows it.
 - Write an edit that the compiler has not judged with `try_text` or `try_texts`, and call `settle` after, so a run that is killed leaves nothing behind.

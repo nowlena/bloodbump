@@ -29,6 +29,7 @@ jobs:
       - run: blood test
       - run: blood lint
       - run: blood build bloodbump.main -o ./bloodbump
+      - run: scripts/check-patterns.py
       - name: Check and build the website
         run: |
           (cd site && blood pkg fetch && blood check && blood test && blood lint && blood build site.main -o ../build-site)

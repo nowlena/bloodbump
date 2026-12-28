@@ -1,0 +1,673 @@
+# Patterns for upgrading Blood code
+
+What to write when a new Blood version refuses your code, or changes what it does. Each entry gives the
+best fix first and says when to use another.
+
+Only proven fixes are here. `scripts/check-patterns.py` runs every example on the versions named above it.
+Where an entry says that Bloodbump does it for you, the script also checks that Bloodbump writes that same
+code. The line that opens each example records the result: `pass`, `test-fails`, `package-gone` when Blood no
+longer has a package it lists, or the compiler's code.
+
+| The compiler says | Go to |
+|---|---|
+| `view_escapes` in a loop | [Keep part of a list's items](#keep-part-of-a-lists-items) |
+| `view_escapes` at `..value` | [Copy the rest of a struct](#copy-the-rest-of-a-struct) |
+| `non_exhaustive_match` | [An enum has a new case](#an-enum-has-a-new-case) |
+| `unreachable_match_arm`, `unsupported_pattern`, or nothing | [Compare a field with a constant](#compare-a-field-with-a-constant) |
+| `dot_call` at `.to_owned()` | [Read a number from a borrowed value](#read-a-number-from-a-borrowed-value) |
+| `cannot_mutate_immutable_borrow` in generic code | [Change a generic value](#change-a-generic-value) |
+| `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
+| `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
+| `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
+| `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
+| `service_wiring` at an exported function | [Call an exported function](#call-an-exported-function) |
+| Nothing: a test fails | [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays) |
+
+## Keep part of a list's items
+
+Since 0.0.24, a loop lends you each item, so you can't take a part out of it.
+
+```blood 0.0.23=pass 0.0.26=view_escapes before=loop-owned
+namespace shapes
+
+pub struct Part { pub mesh: Vec<u8>, pub n: u64 }
+
+pub fn numbered(move parts: Vec<Part>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in parts { out.push(Part { mesh: move p.mesh, n: out.len() }) }
+    out
+}
+```
+
+**Best, when the function owns the list and is done with it:** loop over `move parts`. Nothing is copied.
+Bloodbump does this for you.
+
+```blood 0.0.23=pass 0.0.26=pass after=loop-owned
+namespace shapes
+
+pub struct Part { pub mesh: Vec<u8>, pub n: u64 }
+
+pub fn numbered(move parts: Vec<Part>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in move parts { out.push(Part { mesh: move p.mesh, n: out.len() }) }
+    out
+}
+```
+
+**When the list is only borrowed, or is used again:** clone the part you keep, not the whole item. Bloodbump
+does this for you.
+
+```blood 0.0.23=pass 0.0.26=view_escapes before=loop-lent
+namespace shapes
+
+pub struct Part { pub mesh: Vec<u8>, pub n: u64 }
+
+pub fn numbered(parts: Vec<Part>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in parts { out.push(Part { mesh: move p.mesh, n: out.len() }) }
+    out
+}
+```
+
+```blood 0.0.23=pass 0.0.26=pass after=loop-lent
+namespace shapes
+
+pub struct Part { pub mesh: Vec<u8>, pub n: u64 }
+
+pub fn numbered(parts: Vec<Part>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in parts { out.push(Part { mesh: p.mesh.clone(), n: out.len() }) }
+    out
+}
+```
+
+If that copy is too slow and no caller needs the list afterwards, make the parameter `move parts` and use the
+first fix. Every caller must then write `move` too, so this is your decision. Bloodbump won't make it.
+
+## Copy the rest of a struct
+
+Since 0.0.24, `..s` can't take fields out of a borrowed `s`.
+
+```blood 0.0.23=pass 0.0.26=view_escapes before=rest
+namespace screens
+
+pub struct Screen { pub name: str, pub scale: u64 }
+
+pub fn doubled(all: Vec<Screen>) -> Option<Screen> {
+    for s in all { return .Some(Screen { scale: s.scale * 2, ..s }) }
+    .None
+}
+```
+
+**Best, when `s` is borrowed:** `..s.clone()`. Bloodbump does this for you.
+
+```blood 0.0.23=pass 0.0.26=pass after=rest
+namespace screens
+
+pub struct Screen { pub name: str, pub scale: u64 }
+
+pub fn doubled(all: Vec<Screen>) -> Option<Screen> {
+    for s in all { return .Some(Screen { scale: s.scale * 2, ..s.clone() }) }
+    .None
+}
+```
+
+**When the function owns `s`:** `..s` still works, and copies nothing.
+
+```blood 0.0.23=pass 0.0.26=pass
+namespace screens
+
+pub struct Screen { pub name: str, pub scale: u64 }
+
+pub fn doubled(move s: Screen) -> Screen { Screen { scale: s.scale * 2, ..s } }
+```
+
+## An enum has a new case
+
+A release can add a case to one of Blood's enums. A `match` that names every case is then refused. In 0.0.24
+`std.sys.IoKind` gained `NotPermitted`.
+
+```blood 0.0.23=pass 0.0.26=non_exhaustive_match
+namespace errors
+
+pub fn code(kind: std.sys.IoKind) -> u32 {
+    match kind {
+        .NotFound => 1,
+        .Denied => 2,
+        .Exists | .NotDir | .IsDir | .Invalid | .Other { .. } | .NotEmpty => 3,
+        .TimedOut | .BrokenPipe | .UnexpectedEof | .WouldBlock => 4,
+    }
+}
+```
+
+**Best:** run `blood show std.sys.IoKind` to read what the new case means, then give it an arm. The compiler
+will tell you again the next time a case is added.
+
+```blood 0.0.26=pass
+namespace errors
+
+pub fn code(kind: std.sys.IoKind) -> u32 {
+    match kind {
+        .NotFound => 1,
+        .Denied | .NotPermitted => 2,
+        .Exists | .NotDir | .IsDir | .Invalid | .Other { .. } | .NotEmpty => 3,
+        .TimedOut | .BrokenPipe | .UnexpectedEof | .WouldBlock => 4,
+    }
+}
+```
+
+**Only when one answer is right for every case, now and later:** end with `_ =>`. You won't be told about new
+cases after that.
+
+## Compare a field with a constant
+
+Since 0.0.26, `{ LIMIT }` in a pattern matches any value, even when `LIMIT` is a constant. **Some of this code
+still compiles and gives other answers:**
+
+```blood 0.0.25=pass 0.0.26=test-fails before=constant
+namespace loads
+
+const LIMIT: u64 = 10
+
+pub enum Load { Some { LIMIT: u64 }, Empty }
+
+pub fn is_full(l: Load) -> bool { if l is .Some { LIMIT } { true } else { false } }
+
+test "only ten is full" {
+    assert is_full(.Some { LIMIT: 10 })
+    assert !is_full(.Some { LIMIT: 3 })
+}
+```
+
+**Best:** write the name twice. It means the same on every version, so do it before you upgrade. Bloodbump does
+this for you.
+
+```blood 0.0.23=pass 0.0.25=pass 0.0.26=pass after=constant
+namespace loads
+
+const LIMIT: u64 = 10
+
+pub enum Load { Some { LIMIT: u64 }, Empty }
+
+pub fn is_full(l: Load) -> bool { if l is .Some { LIMIT: LIMIT } { true } else { false } }
+
+test "only ten is full" {
+    assert is_full(.Some { LIMIT: 10 })
+    assert !is_full(.Some { LIMIT: 3 })
+}
+```
+
+In a `match`, 0.0.26 instead refuses the arm *after* it and says to delete that arm.
+
+```blood 0.0.25=pass 0.0.26=unreachable_match_arm
+namespace loads
+
+const LIMIT: u64 = 10
+
+pub struct Load { pub LIMIT: u64 }
+
+pub fn is_full(l: Load) -> bool {
+    match l {
+        Load { LIMIT } => true,
+        _ => false,
+    }
+}
+```
+
+**Don't delete it.** The code would compile, and everything would count as full:
+
+```blood 0.0.26=test-fails
+namespace loads
+
+const LIMIT: u64 = 10
+
+pub struct Load { pub LIMIT: u64 }
+
+pub fn is_full(l: Load) -> bool {
+    match l {
+        Load { LIMIT } => true,
+    }
+}
+
+test "three is not full" { assert !is_full(Load { LIMIT: 3 }) }
+```
+
+Keep the arm and write `Load { LIMIT: LIMIT } => true`.
+
+## Read a number from a borrowed value
+
+Since 0.0.26, a number or a `bool` found in a borrowed value is the value itself, so there is nothing to copy.
+
+```blood 0.0.25=pass 0.0.26=dot_call before=number
+namespace ids
+
+pub fn find(ids: Map<str, u32>, name: str) -> u32 {
+    if ids.get_view(name) is .Some(id) { return id.to_owned() }
+    0
+}
+```
+
+**Best:** drop `.to_owned()`. Bloodbump does this for you.
+
+```blood 0.0.26=pass after=number
+namespace ids
+
+pub fn find(ids: Map<str, u32>, name: str) -> u32 {
+    if ids.get_view(name) is .Some(id) { return id }
+    0
+}
+```
+
+## Change a generic value
+
+Since 0.0.26, a value of a generic type can't be passed as `mut`, because it might be borrowed.
+
+```blood 0.0.25=pass 0.0.26=cannot_mutate_immutable_borrow before=generic
+namespace readers
+
+pub trait Quick {
+    fn blank() -> Self
+    fn fill(mut x: Self, n: u64)
+}
+
+pub fn read<T: Quick>(n: u64) -> T {
+    let x = T.blank()
+    T.fill(mut x, n)
+    x
+}
+```
+
+**Best:** require `std.Storable`, which says that the value is owned. `T` then has two traits, so name the one
+you mean in each call. Don't add a `.clone()`, even where the message offers it. Callers with a type parameter
+of their own need the bound too. Bloodbump does all of this for you.
+
+```blood 0.0.25=pass 0.0.26=pass after=generic
+namespace readers
+
+pub trait Quick {
+    fn blank() -> Self
+    fn fill(mut x: Self, n: u64)
+}
+
+pub fn read<T: Quick + std.Storable>(n: u64) -> T {
+    let x = Quick.blank<T>()
+    Quick.fill<T>(mut x, n)
+    x
+}
+```
+
+## Use a package that another one brought in
+
+Since 0.0.26, a package must list every package that its code names. Here `app` uses `units`, which only
+`shapes` lists.
+
+```blood 0.0.25=pass 0.0.26=undeclared_dep before=declare
+// file: workspace.blood
+Workspace {
+    members: ["units", "shapes", "app"]
+}
+// file: units/package.blood
+Package {
+    name: "units"
+    version: "0.1.0"
+}
+// file: units/units.blood
+namespace units
+
+pub fn inches(cm: u64) -> u64 { cm * 100 / 254 }
+// file: shapes/package.blood
+Package {
+    name: "shapes"
+    version: "0.1.0"
+    deps: [Dep { name: "units" }]
+}
+// file: shapes/shapes.blood
+namespace shapes
+
+pub fn width() -> u64 { units.inches(254) }
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "shapes" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn total() -> u64 { shapes.width() + units.inches(508) }
+```
+
+**Best:** list it in the `package.blood` of the package that uses it. Bloodbump does this for you, unless it needs
+a permission you haven't given before. Then it shows you the line, and you decide.
+
+```blood 0.0.25=pass 0.0.26=pass after=declare
+// file: workspace.blood
+Workspace {
+    members: ["units", "shapes", "app"]
+}
+// file: units/package.blood
+Package {
+    name: "units"
+    version: "0.1.0"
+}
+// file: units/units.blood
+namespace units
+
+pub fn inches(cm: u64) -> u64 { cm * 100 / 254 }
+// file: shapes/package.blood
+Package {
+    name: "shapes"
+    version: "0.1.0"
+    deps: [Dep { name: "units" }]
+}
+// file: shapes/shapes.blood
+namespace shapes
+
+pub fn width() -> u64 { units.inches(254) }
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "units" }, Dep { name: "shapes" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn total() -> u64 { shapes.width() + units.inches(508) }
+```
+
+One of Blood's own packages also needs `source: .Blood`, and `blood pkg lock` afterwards.
+
+## Use a name that moved to another package
+
+Some new names are in a package of their own. 0.0.26 moved sending over HTTP from `otel` to `otel.http`.
+
+```blood 0.0.25=pass 0.0.26=unbound_name
+// file: package.blood
+Package {
+    name: "sender"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["otel", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["otel", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["otel", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["otel", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+// file: sender.blood
+namespace sender
+
+pub fn retry(status: u16) -> bool { otel.is_otlp_retryable_status(status) }
+```
+
+**Best:** list the new package, and drop the old one if nothing else uses it. `blood pkg lock` prints the `Dep` and
+each `Grant` to add. They give permissions, so read them before you approve them.
+
+```blood 0.0.26=pass
+// file: package.blood
+Package {
+    name: "sender"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "otel.http", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+    grants: [
+        Grant { via: ["otel.http", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
+        Grant { via: ["otel.http", "otel"], caps: [.Clock, .Env, .Random] }
+        Grant { via: ["otel.http", "schedule"], caps: [.Clock] }
+        Grant { via: ["otel.http", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["otel.http", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+// file: sender.blood
+namespace sender
+
+pub fn retry(status: u16) -> bool { otel.http.is_retryable_status(status) }
+```
+
+Bloodbump changes the names for you when the new package needs no permission. When it does, it shows you the lines
+to approve, and changes the names once they are in.
+
+## A package that Blood deleted
+
+`blood pkg update` stops when the new version no longer has a package you list. 0.0.26 deleted `log.otlp`,
+`ui.inbox` and `ui.inbox.darwin`.
+
+```blood 0.0.25=pass 0.0.26=package-gone before=deleted
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "ui.inbox", source: .Blood }]
+}
+// file: notes.blood
+namespace notes
+
+pub fn count(all: Vec<str>) -> u64 { all.len() }
+```
+
+**Best:** take it out of `deps`, along with any `Grant` that goes through it. Such a grant does nothing any more.
+Bloodbump does this for you.
+
+```blood 0.0.25=pass 0.0.26=pass after=deleted
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: []
+}
+// file: notes.blood
+namespace notes
+
+pub fn count(all: Vec<str>) -> u64 { all.len() }
+```
+
+If your code used the package, search the `to-*.blood` files in Blood's `share/migrations` folder for its name.
+They say what replaces each part. `otel` and `otel.http` replace `log.otlp`. Nothing replaces `ui.inbox`.
+
+## A library that is also a program
+
+Since 0.0.26, a package that another package depends on can't also be a program.
+
+```blood 0.0.25=pass 0.0.26=service_wiring
+// file: workspace.blood
+Workspace {
+    members: ["lib", "app"]
+}
+// file: lib/package.blood
+Package {
+    name: "lib"
+    version: "0.1.0"
+    entry: "lib.main"
+}
+// file: lib/lib.blood
+namespace lib
+
+pub fn hello() -> str { "hello" }
+
+pub fn main() {
+    provide { std.sys.Host } {
+        std.sys.Stdio.eprintln(hello())
+    }
+}
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "lib" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn twice() -> str { "${lib.hello()} ${lib.hello()}" }
+```
+
+**Best:** move `main` into a small package of its own.
+
+```blood 0.0.25=pass 0.0.26=pass
+// file: workspace.blood
+Workspace {
+    members: ["lib", "app", "lib_cli"]
+}
+// file: lib/package.blood
+Package {
+    name: "lib"
+    version: "0.1.0"
+}
+// file: lib/lib.blood
+namespace lib
+
+pub fn hello() -> str { "hello" }
+// file: lib_cli/package.blood
+Package {
+    name: "lib_cli"
+    version: "0.1.0"
+    entry: "lib_cli.main"
+    deps: [Dep { name: "lib" }]
+}
+// file: lib_cli/main.blood
+namespace lib_cli
+
+pub fn main() {
+    provide { std.sys.Host } {
+        std.sys.Stdio.eprintln(lib.hello())
+    }
+}
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "lib" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn twice() -> str { "${lib.hello()} ${lib.hello()}" }
+```
+
+If `lib` has `caps` that only `main` used, move those to the new package too.
+
+## Call an exported function
+
+In Blood code, only a program's `main`, the root of a native library and tests can call an `@export` function. Since
+0.0.26, a package that another package depends on is neither, so its `main` or root can't call one.
+
+```blood 0.0.25=pass 0.0.26=service_wiring
+// file: workspace.blood
+Workspace {
+    members: ["lib", "app"]
+}
+// file: lib/package.blood
+Package {
+    name: "lib"
+    version: "0.1.0"
+    entry: "lib.main"
+    ffi: Ffi { symbols: ["lib_add"] }
+}
+// file: lib/lib.blood
+namespace lib
+
+@export("lib_add")
+pub fn lib_add(a: u32, b: u32) -> u32 { a + b }
+
+pub fn sum(a: u32, b: u32) -> u32 { a + b }
+
+pub fn main() -> u8 { if lib_add(1, 1) == 2 { 0 } else { 1 } }
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "lib" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn four() -> u32 { lib.sum(2, 2) }
+```
+
+**Best:** put the work in a plain function, and call that from both.
+
+```blood 0.0.25=pass 0.0.26=pass
+// file: workspace.blood
+Workspace {
+    members: ["lib", "app"]
+}
+// file: lib/package.blood
+Package {
+    name: "lib"
+    version: "0.1.0"
+    entry: "lib.main"
+    ffi: Ffi { symbols: ["lib_add"] }
+}
+// file: lib/lib.blood
+namespace lib
+
+@export("lib_add")
+pub fn lib_add(a: u32, b: u32) -> u32 { sum(a, b) }
+
+pub fn sum(a: u32, b: u32) -> u32 { a + b }
+
+pub fn main() -> u8 { if sum(1, 1) == 2 { 0 } else { 1 } }
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "lib" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn four() -> u32 { lib.sum(2, 2) }
+```
+
+If the calls are only there to keep the functions in the build, delete them. `@export` is enough.
+
+## Hashes from `wyhash`
+
+Since 0.0.26, `std.hash.wyhash` and `std.hash.WyHash` give other numbers for the same input. It compiles.
+
+```blood 0.0.25=pass 0.0.26=test-fails
+namespace keys
+
+test "the key of a saved record" { assert std.hash.wyhash([1u8, 2u8, 3u8], 1) == 4750508962700907252 }
+```
+
+Compute saved numbers again on the new version, and don't compare old ones with new ones. Bloodbump lists each
+place that uses it.
+
+## TOML layers with arrays
+
+Since 0.0.24, an array in a higher layer of `config` replaces the array below it. Before, items that only the lower
+layer had were kept. It compiles.
+
+```blood 0.0.23=pass 0.0.24=test-fails 0.0.26=test-fails
+namespace settings
+// package.blood: deps: [Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }]
+
+test "the second port comes from the lower layer" {
+    let low = config.parse_toml_config("ports = [1, 2]\n", "low")?
+    let high = config.parse_toml_config("ports = [9]\n", "high")?
+    let both = low.merge(move high)
+    assert both.get_str("ports.1") is .Some("2")
+}
+```
+
+**Best:** list every item in the layer that wins. This gives the same answer on every version.
+
+```blood 0.0.23=pass 0.0.24=pass 0.0.26=pass
+namespace settings
+// package.blood: deps: [Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }]
+
+test "the top layer lists every port" {
+    let low = config.parse_toml_config("ports = [1, 2]\n", "low")?
+    let high = config.parse_toml_config("ports = [9, 2]\n", "high")?
+    let both = low.merge(move high)
+    assert both.get_str("ports.1") is .Some("2")
+}
+```
+
+Bloodbump lists each place that reads TOML.

@@ -23,6 +23,7 @@ priv fn build(out: str) -> web_build.BuildReport needs { std.sys.Fs } fails { st
     s.add_page("/404.html", missing_page(files))
     s.add_raw_file("install.sh", "scripts/install.sh")?
     s.add_raw("llms.txt", llms_text(all))
+    s.add_raw_file("patterns.md", "PATTERNS.md")?
     // The programs are files of the newest GitHub release.
     s.add_raw("_redirects", "/download/* $SOURCE/releases/latest/download/:splat 302\n")
     // Search engines should show the page, not the plain copies of it made for programs.
