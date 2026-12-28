@@ -248,11 +248,12 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         status: "passes", from: from.clone(), to: to.clone(), problems: problems(left), repairs,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
+    if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
     if from != to {
         let tags = releases()?
         let old = marks(tags, from)?
         result.pins = stale_pins(version_lines(dir, old)?, from, old)
-        if result.pins.len() > 0 {
+        if result.pins.any({ p => is_setting(p.file) }) {
             result.release = target(tags, to)?
             result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff` and commit them."
         }
@@ -260,7 +261,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     if result.problems.len() > 0 {
         result.status = "needs_edits"
         result.next = "Fix each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`."
-        if result.pins.len() > 0 { result.next.push(" Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again.") }
+        if result.pins.any({ p => is_setting(p.file) }) { result.next.push(" Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again.") }
         return result
     }
     if !run_tests {
@@ -552,20 +553,76 @@ priv fn tail(text: str, count: u64) -> str {
     std.text.join(kept.slice(start, kept.len()), "\n")
 }
 
+/// Edits shown to a person before the rest are only counted.
+const SHOWN: u64 = 8
+
 /// Whether `blood test` stopped because there was nothing to run. It exits with an error then.
 pub fn has_no_tests(output: str) -> bool { output.contains("no matching tests") && output.contains("picked=0") }
 
-/// The result as text for a person.
+/// The result as text for a person: how it went, then what was done, then what is left.
 pub fn Upgrade.text(u: Upgrade) -> str {
-    let out = "Blood ${u.from} -> ${u.to}: ${u.status}\n"
-    for r in u.repairs { out.push("\nrepaired ${r.file}:${r.line}\n  - ${r.before}\n  + ${r.after}\n") }
-    for p in u.problems { out.push("\n${p.detail}\n  advice: ${p.advice}\n") }
-    if u.pins.len() > 0 { out.push("\nstill naming Blood ${u.from}:\n") }
-    for p in u.pins { out.push("  ${p.file}:${p.line}: ${p.text}\n") }
-    if u.packages.len() > 0 { out.push("\nnew packages to copy: ${std.text.join(u.packages, ", ")}\n") }
-    if !u.release.commit.is_empty() { out.push("\nBlood ${u.to}: commit ${u.release.commit}\n") }
-    for a in u.release.files { out.push("  ${a.sha256}  ${a.name}\n") }
+    if u.status == "refused" { return "Stopped. ${for_person(u.next)}\n" }
+    let out = "${u.headline()}\n"
+    if u.repairs.len() > 0 {
+        out.push("\nFixed for you: ${counted(u.repairs.len(), "line")}\n")
+        for r in u.repairs.slice(0, std.num.min(u.repairs.len(), SHOWN)) { out.push("  ${r.file}:${r.line}\n    - ${r.before}\n    + ${r.after}\n") }
+        if u.repairs.len() > SHOWN { out.push("  and ${u.repairs.len() - SHOWN} more, shown by `git diff`\n") }
+    }
+    if u.problems.len() > 0 { out.push("\nLeft to fix: ${counted(u.problems.len(), "problem")}\n") }
+    for p in u.problems {
+        out.push("\n${p.detail}\n")
+        // The advice is about moving to a new version, so it doesn't fit a project that failed before.
+        if u.status != "failed_before" { out.push("  How to fix it: ${for_person(p.advice).replace("the file in `notes`", u.notes)}\n") }
+    }
+    let settings = [p.clone() for p in u.pins if is_setting(p.file)]
+    if settings.len() > 0 { out.push("\nThese may still choose Blood ${u.from}:\n") }
+    for p in settings { out.push("  ${p.file}:${p.line}: ${p.text}\n") }
+    let mentions = u.pins.len() - settings.len()
+    if mentions > 0 { out.push("\nCode and notes also mention ${u.from} on ${counted(mentions, "line")}. They can usually stay. `--json` lists them.\n") }
+    if u.packages.len() > 0 { out.push("\nNew packages to copy: ${std.text.join(u.packages, ", ")}\n") }
+    if settings.len() > 0 && !u.release.commit.is_empty() {
+        out.push("\nBlood ${u.to} is commit ${u.release.commit}\n")
+        for a in u.release.files { out.push("  ${a.sha256}  ${a.name}\n") }
+    }
     if !u.test_output.is_empty() { out.push("\n${u.test_output}\n") }
-    out.push("\nNext: ${u.next}\n")
+    out.push("\nNext: ${for_person(u.next)}\n")
+    out
+}
+
+/// How it went, in a sentence or two.
+priv fn Upgrade.headline(u: Upgrade) -> str {
+    let on = if u.from == u.to { "On Blood ${u.to}" } else { "Moved from Blood ${u.from} to ${u.to}" }
+    match u.status {
+        "passes" => {
+            if u.tests == "passed" { "$on. It compiles and its tests pass." }
+            else if u.tests == "none" { "$on. It compiles. It has no tests to run." }
+            else { "$on. It compiles. Its tests were not run." }
+        }
+        "needs_edits" => "$on. ${counted(u.problems.len(), "problem")} left to fix."
+        "tests_failed" => "$on. It compiles, but its tests fail."
+        "tests_not_run" => "$on. It compiles, but its tests could not run."
+        "needs_packages" => "Not moved yet. Blood ${u.to} needs a step first."
+        "failed_before" => "Not moved. The project already fails on Blood ${u.from}."
+        _ => "Blood ${u.from} to ${u.to}: ${u.status}."
+    }
+}
+
+priv fn counted(n: u64, thing: str) -> str { if n == 1 { "1 $thing" } else { "$n ${thing}s" } }
+
+/// `next` names fields of the JSON. A person sees the same things as sections above it.
+pub fn for_person(next: str) -> str {
+    let out = next.clone()
+    for (field, words) in [
+        ("each entry in `problems` using its `advice`", "each problem above"),
+        ("until the status is `passes`", "until none are left"),
+        ("each place in `pins`", "each place above"),
+        ("using `release` for commits and checksums", "using the commit and checksums above"),
+        ("using `release`", "using the commit and checksums above"),
+        ("the folders in `packages`", "the new packages above"),
+        ("the files in `repairs`", "the lines fixed above"),
+        ("named in `message`", "named above"),
+        ("the replacement in `message`", "the replacement named above"),
+        ("Read `detail`", "Read the text above"),
+    ] { out = out.replace(field, words) }
     out
 }

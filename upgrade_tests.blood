@@ -84,7 +84,30 @@ priv fn complaint(code: str, file: str, line: u64) -> Complaint {
     Complaint { fault: Fault { code: code.clone(), message: "m", owner: "", file: file.clone(), line }, text: "" }
 }
 
+test "a person sees how it went, what was fixed and no JSON names" {
+    let u = Upgrade {
+        status: "needs_edits", from: "0.0.23", to: "0.0.25",
+        next: "Fix each entry in `problems` using its `advice`, then run the same command again. Move each place in `pins` that chooses the Blood version to 0.0.25, using `release` for commits and checksums.",
+        problems: [Problem { code: "non_exhaustive_match", file: "a.blood", line: 3, message: "m", advice: "Add an arm.", detail: "the compiler's text" }],
+        repairs: [Repair { file: "b.blood", line: n, before: "s", after: "s.clone()" } for n in 1..12],
+        pins: [Pin { file: "ci.yml", line: 1, text: "BLOOD_VERSION: 0.0.23" }, Pin { file: "a_tests.blood", line: 9, text: "blood 0.0.23" }, Pin { file: "README.md", line: 2, text: "Blood 0.0.23" }],
+    }
+    let text = u.text()
+    assert text.starts_with("Moved from Blood 0.0.23 to 0.0.25. 1 problem left to fix.")
+    assert text.contains("Fixed for you: 11 lines") && text.contains("and 3 more")
+    assert text.contains("ci.yml:1") && !text.contains("a_tests.blood")
+    assert text.contains("Code and notes also mention 0.0.23 on 2 lines.")
+    for field in ["`problems`", "`advice`", "`pins`", "`release`"] { assert !text.contains(field) }
+}
+
 test "a project without tests is not told that its tests fail" {
     assert has_no_tests("query-v2 test scope=workspace\nrefused : no matching tests\nlisted=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1")
     assert !has_no_tests("listed=0 picked=3 executed=3 passed=2 failed=1 skipped=0 refused=0")
+}
+
+test "advice for a person names nothing from the JSON" {
+    for code in ["escaping_borrow", "non_exhaustive_match", "unbound_name", "call_aliases", "service_wiring", "anything_else"] {
+        let text = for_person(advice(code)).replace("the file in `notes`", "UPGRADE.md")
+        for field in ["`message`", "`detail`", "`notes`"] { assert !text.contains(field) }
+    }
 }
