@@ -525,13 +525,14 @@ pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
     let found: Vec<Problem> = []
     for c in complaints {
         let f = c.fault.clone()
-        found.push(Problem { code: f.code.clone(), file: f.file.clone(), line: f.line, message: f.message.clone(), advice: advice(f.code), detail: c.text.clone() })
+        found.push(Problem { code: f.code.clone(), file: f.file.clone(), line: f.line, message: f.message.clone(), advice: advice(f), detail: c.text.clone() })
     }
     found
 }
 
-/// How to fix a kind of problem. Only advice seen to work on real projects is specific.
-pub fn advice(code: str) -> str {
+/// How to fix a problem. Only advice seen to work on real projects is specific.
+pub fn advice(f: Fault) -> str {
+    let (code, message) = (f.code.clone(), f.message.clone())
     if may_need_clone(code) || code == "live_view" {
         return "An owned part is taken from a value that is only borrowed. Copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`."
     }
@@ -542,7 +543,21 @@ pub fn advice(code: str) -> str {
         return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."
     }
     if code == "call_aliases" { return "Two arguments use the same value. Compute one into a local before the call." }
-    if code == "service_wiring" { return "Give the package the permission named in `message`, in its `Dep` in package.blood, or stop using it." }
+    if code == "undeclared_dep" { return "Add the package named in `message` to `deps` in that package's package.blood, or to `test_deps` if only tests use it. One of Blood's own packages needs `source: .Blood`. Then run `blood pkg lock`. If that asks for permissions, understand why before you grant them." }
+    if code == "service_wiring" && message.starts_with("a `@c_fn` or `@export` function") {
+        return "Blood code can call an exported function only from a program's own root, and since 0.0.26 a package that another package depends on isn't one. If the calls are only there to keep the functions in a library, delete them: `@export` functions are built without being called. Otherwise move the function's body into a plain function, and call that from both places."
+    }
+    // Blood words this in several ways, depending on what the program asks for first.
+    let lost_root = message.contains("only a program root grants it") || message.contains(" in a non-entry function")
+        || (f.owner.ends_with(".main") && message.contains("the enclosing definition does not hold"))
+    if code == "service_wiring" && lost_root {
+        return "If this is in `main`: since 0.0.26 a package that another package depends on can't also be a program. Move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too."
+    }
+    if code == "cannot_mutate_immutable_borrow" {
+        return "If this is in a function or `impl` with a type parameter, such as `fn f<T: Trait>`, 0.0.26 refuses `mut` on values it accepted before, even ones already marked `mut`. No edit we tried gets around it, so if it blocks you, stay on the old version until a later release. In other code, follow the message."
+    }
+    // The same code covers many unrelated refusals, so say this only when a permission is what is missing.
+    if code == "service_wiring" && message.contains("was not granted") { return "Give the package the permission named in `message`, in its `Dep` in package.blood, or stop using it." }
     "Read `detail`, then the file in `notes`. `blood guide upgrading` explains Blood's own steps."
 }
 

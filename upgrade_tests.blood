@@ -107,7 +107,29 @@ test "a project without tests is not told that its tests fail" {
 
 test "advice for a person names nothing from the JSON" {
     for code in ["escaping_borrow", "non_exhaustive_match", "unbound_name", "call_aliases", "service_wiring", "anything_else"] {
-        let text = for_person(advice(code)).replace("the file in `notes`", "UPGRADE.md")
+        let text = for_person(advice(fault(code, "`a.b` needs `c`, which its external package was not granted"))).replace("the file in `notes`", "UPGRADE.md")
         for field in ["`message`", "`detail`", "`notes`"] { assert !text.contains(field) }
     }
+}
+
+test "advice follows the message when one code covers unrelated problems" {
+    let exported = "a `@c_fn` or `@export` function can be called from Blood only in its own package, and can't be a `fn(...)` value."
+    assert advice(fault("service_wiring", exported)).contains("delete them")
+    assert advice(fault("service_wiring", "`a.b` needs `std.sys.Net` (`.Net`), which its external package was not granted: add `.Net`")).contains("permission")
+    assert !advice(fault("service_wiring", "this call needs `std.os.Libc`")).contains("permission")
+    assert advice(fault("undeclared_dep", "m")).contains("source: .Blood")
+    assert advice(fault("service_wiring", "`std.sys.Host` is the whole machine, and only a program root grants it: `a.main` becomes one")).contains("new package")
+    assert advice(fault("cannot_mutate_immutable_borrow", "m")).contains("type parameter")
+}
+
+priv fn fault(code: str, message: str) -> Fault {
+    Fault { code: code.clone(), message: message.clone(), owner: "a.main", file: "a.blood", line: 1 }
+}
+
+test "a program that lost its root gets the same advice however Blood words it" {
+    for message in ["`std.sys.Host` is the whole machine, and only a program root grants it: `a.main`", "cannot provide layer `std.sys.SystemStdio` in a non-entry function without holding its service", "this call needs `a.Gpu`, which the enclosing definition does not hold"] {
+        assert advice(fault("service_wiring", message)).contains("Move its `main` into a new package")
+    }
+    let elsewhere = Fault { owner: "a.helper", ..fault("service_wiring", "this call needs `a.Gpu`, which the enclosing definition does not hold") }
+    assert !advice(elsewhere).contains("new package")
 }
