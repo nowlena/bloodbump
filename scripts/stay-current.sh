@@ -20,11 +20,17 @@ fi
 
 code=0
 ./bloodbump upgrade --to "$latest" > "$out/result.txt" || code=$?
+site=0
+if [ "$code" -eq 0 ]; then
+    # The website is a project of its own. The first upgrade's edits aren't committed yet.
+    ./bloodbump upgrade --dir site --to "$latest" --allow-dirty >> "$out/result.txt" || site=$?
+fi
 cat "$out/result.txt"
 if [ "$code" -gt 1 ]; then exit "$code"; fi
+if [ "$site" -gt 1 ]; then exit "$site"; fi
 subject="chore(deps): Upgrade to Blood $latest"
 title=$subject
-if [ "$code" -eq 1 ]; then title="$title (needs edits)"; fi
+if [ "$code" -eq 1 ] || [ "$site" -eq 1 ]; then title="$title (needs edits)"; fi
 
 { echo 'Made by `bloodbump upgrade`, built from this repository.'; echo; echo '```text'; head -c 50000 "$out/result.txt"; echo '```'; } > "$out/body.md"
 git checkout -q -b "$branch"
