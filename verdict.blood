@@ -1,0 +1,42 @@
+namespace bloodbump
+
+/// How one project fared on one version of Blood.
+@derive(Eq, Show)
+pub enum Outcome {
+    Passed
+    /// The compiler refused the code.
+    Rejected(Vec<Fault>)
+    /// Dependencies could not be fetched or locked, so the code was never judged.
+    SetupFailed(str)
+    /// The check was stopped or died: a time limit, a memory limit or a compiler crash.
+    Stopped(str)
+}
+
+/// What changing the Blood version did to one project.
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    StillWorks
+    Broke
+    Fixed
+    /// It failed on the old version too, so the new version is not to blame.
+    AlreadyBroken
+    /// One side was never judged, so nothing can be claimed.
+    Unknown
+}
+
+/// Compares the same commit on two versions. Only a clean pass followed by a refusal is `Broke`.
+pub fn Verdict.compare(old: Outcome, new: Outcome) -> Verdict {
+    match old {
+        .Passed => match new {
+            .Passed => .StillWorks
+            .Rejected(_) => .Broke
+            .SetupFailed(_) | .Stopped(_) => .Unknown
+        }
+        .Rejected(_) => match new {
+            .Passed => .Fixed
+            .Rejected(_) => .AlreadyBroken
+            .SetupFailed(_) | .Stopped(_) => .Unknown
+        }
+        .SetupFailed(_) | .Stopped(_) => .Unknown
+    }
+}

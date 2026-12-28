@@ -1,0 +1,107 @@
+namespace bloodbump
+
+/// A place in a project's code, counted from 1.
+@derive(Copy, Eq, Show)
+struct Spot { line: u64, column: u64 }
+
+/// Whether adding `.clone()` is a fix worth trying for this compiler code.
+///
+/// Since 0.0.24 taking an owned part out of a borrowed value must be written as a copy.
+pub fn may_need_clone(code: str) -> bool { code == "view_escapes" || code == "moved_read_param" }
+
+/// Every version of `line` with one more `.clone()`, likeliest first. `column` is where the compiler pointed.
+///
+/// These are guesses. The caller keeps one only if the compiler then accepts that place.
+pub fn clone_candidates(line: str, column: u64) -> Vec<str> {
+    let found: Vec<str> = []
+    if column > 0 { add_candidate(mut found, line, clone_at(line, column - 1)) }
+    for i in 0..line.len() {
+        if starts_path(line, i) { add_candidate(mut found, line, clone_at(line, i)) }
+    }
+    found
+}
+
+priv fn add_candidate(mut found: Vec<str>, line: str, changed: Option<str>) {
+    if changed is .Some(text) {
+        if text != line && !found.contains(text) { found.push(text.clone()) }
+    }
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+/// Whether a value such as `p.mesh`, `f.items[i]` or `..s` begins at `i`.
+priv fn starts_path(line: str, i: u64) -> bool {
+    let c = line.byte(i)
+    if !((c >= 'a' && c <= 'z') || c == '_') { return false }
+    if i == 0 { return true }
+    let before = line.byte(i - 1)
+    if is_word(before) || before == '"' || before == '$' { return false }
+    // `..s` copies the rest of a struct. A single dot is the middle of a path.
+    before != '.' || (i >= 2 && line.byte(i - 2) == '.')
+}
+
+/// Adds `.clone()` after the path that begins at `start`, dropping a `move` before it.
+priv fn clone_at(line: str, start: u64) -> Option<str> {
+    let from = start
+    if line[from..].starts_with("..") { from += 2 }
+    if line[from..].starts_with("move ") { from += 5 }
+    if from >= line.len() || !starts_path(line, from) { return .None }
+    let end = path_end(line, from)
+    let path = line[from..end].clone()
+    for word in ["let", "mut", "move", "match", "if", "else", "for", "in", "return", "fail", "try", "catch", "true", "false", "fn", "pub", "priv", "while", "is"] {
+        if path == word { return .None }
+    }
+    if end < line.len() {
+        let next = line.byte(end)
+        // A call, a field's name or the start of a binding is not a value to copy.
+        if next == '(' || next == ':' || next == '"' { return .None }
+    }
+    let head = line[..from].clone()
+    // Changing a copy instead of the original would silently lose the change.
+    if head.ends_with("mut ") || head.ends_with("let ") || head.ends_with("for ") { return .None }
+    if line[end..].clone().trim().starts_with("= ") || line[end..].clone().trim().starts_with("+=") { return .None }
+    if head.ends_with("move ") { head = head[..head.len() - 5].clone() }
+    .Some("$head$path.clone()${line[end..]}")
+}
+
+priv fn path_end(line: str, start: u64) -> u64 {
+    let at = start
+    let depth: u64 = 0
+    while at < line.len() {
+        let c = line.byte(at)
+        if c == '[' { depth += 1 }
+        else if c == ']' {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        else if depth == 0 && !is_word(c) {
+            let joins = c == '.' && at + 1 < line.len() && is_word(line.byte(at + 1))
+            if !joins { break }
+        }
+        at += 1
+    }
+    at
+}
+
+/// The place the compiler points at first, then every place it names as the source of the loan.
+pub fn spots(diagnostic: str, file: str) -> Vec<Spot> {
+    let found: Vec<Spot> = []
+    for raw in diagnostic.lines() {
+        let line = raw.trim()
+        if !line.starts_with("--> $file:") { continue }
+        let parts = line.split(":")
+        let n = parts.len()
+        if n < 3 { continue }
+        let spot = Spot { line: std.num.parse_u64(parts[n - 2]) ?? 0, column: std.num.parse_u64(parts[n - 1]) ?? 0 }
+        if spot.line > 0 && !found.contains(spot) { found.push(spot) }
+    }
+    found
+}
+
+/// `text` with line `number` replaced.
+pub fn with_line(text: str, number: u64, replacement: str) -> str {
+    let lines = text.split("\n")
+    if number == 0 || number > lines.len() { return text.clone() }
+    lines[number - 1] = replacement.clone()
+    std.text.join(lines, "\n")
+}

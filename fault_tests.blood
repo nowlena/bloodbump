@@ -1,0 +1,46 @@
+namespace bloodbump
+
+const OUTPUT: str = """
+    [load] rejected unbound_name: BENCH_TYPED (src/bench.blood) at src/bench.blood:77:78
+      --> src/bench.blood:77:78
+       |
+    77 | pub fn bench(mut b: std.perf.Bencher) -> u64 { run(BENCH_TYPED, mut b) }
+    error: package.lock: official dependency regex is not cached
+    """
+
+test "a refused name keeps its code, message and place" {
+    let faults = Fault.parse_all(OUTPUT)
+    assert faults.len() == 2
+    assert faults[0] == Fault { code: "unbound_name", message: "BENCH_TYPED", owner: "src/bench.blood", file: "src/bench.blood", line: 77 }
+}
+
+test "an error without a place is still a fault" {
+    let faults = Fault.parse_all(OUTPUT)
+    assert faults[1].code == "error"
+    assert faults[1].message == "package.lock: official dependency regex is not cached"
+}
+
+test "a place followed by an expression number still parses" {
+    let text = "[check] rejected unknown_field: no `second` field on std.text.Pair: it has `before` (app.run) at src/a.blood:34:37 (expr 39)"
+    let faults = Fault.parse_all(text)
+    assert faults[0] == Fault { code: "unknown_field", message: "no `second` field on std.text.Pair: it has `before`", owner: "app.run", file: "src/a.blood", line: 34 }
+}
+
+test "brackets inside a message are not mistaken for an owner" {
+    let faults = Fault.parse_all("[own] rejected live_view: cannot write `x` (lent at line 4)")
+    assert faults[0].message == "cannot write `x` (lent at line 4)"
+    assert faults[0].owner == ""
+}
+
+test "the same fault printed twice counts once" {
+    assert Fault.parse_all("error: a\nerror: a\nerror: b").len() == 2
+}
+
+test "one cause reads the same wherever the compiler found it" {
+    let a = Fault.parse_all("[access] rejected view_escapes: borrowed view (borrowed at expr 44) (a:a.run) at a.blood:1:2 (expr 63)")
+    let b = Fault.parse_all("[access] rejected view_escapes: borrowed view (borrowed at expr 45) (b:b.run) at b.blood:9:2 (expr 53)")
+    assert a[0].message == "borrowed view"
+    assert a[0].message == b[0].message
+    assert a[0].owner == "a:a.run"
+    assert a[0].line == 1
+}

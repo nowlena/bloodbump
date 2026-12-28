@@ -1,0 +1,14 @@
+name: Install Blood
+description: Installs the Blood version this repository pins, and the linker it needs
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        version=$(sed -n 's/^ *toolchain: "\([0-9.]*\)".*/\1/p' package.blood)
+        curl -fsSLo "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+        sh "$RUNNER_TEMP/install.sh" --version "$version"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        sudo apt-get update -qq
+        sudo apt-get install -yqq --no-install-recommends clang lld

@@ -1,0 +1,100 @@
+namespace bloodbump
+
+/// The recorded outcome of one project on one version.
+@derive(sql.Row)
+pub struct Record {
+    pub repo: str
+    pub outcome: str
+    pub detail: str
+}
+
+@derive(sql.Row, Copy)
+struct RunId { id: i64 }
+
+@derive(sql.Row)
+struct FaultRow { code: str, message: str, owner: str, file: str, line: i64 }
+
+/// One reason projects broke, with everyone it affects.
+@derive(sql.Row, Eq, Show)
+pub struct Cause {
+    pub code: str
+    pub message: str
+    pub projects: i64
+    /// One affected project and place, to start looking from.
+    pub example: str
+}
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration { version: 1, name: "runs", up: """
+            CREATE TABLE run(
+                id INTEGER PRIMARY KEY,
+                repo TEXT NOT NULL,
+                commit_id TEXT NOT NULL,
+                version TEXT NOT NULL,
+                outcome TEXT NOT NULL CHECK(outcome IN ('passed', 'rejected', 'setup', 'stopped')),
+                detail TEXT NOT NULL,
+                checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(repo, commit_id, version)
+            )
+            """ },
+        sql.Migration { version: 2, name: "faults", up: """
+            CREATE TABLE fault(
+                run_id INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+                code TEXT NOT NULL,
+                message TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                file TEXT NOT NULL,
+                line INTEGER NOT NULL
+            )
+            """ },
+        sql.Migration { version: 3, name: "fault_run", up: "CREATE INDEX fault_run ON fault(run_id)" },
+    ]
+}
+
+/// Saves one outcome, replacing an earlier run of the same commit and version.
+pub fn save(p: Project, version: str, outcome: Outcome) needs { sql.Db } fails { sql.Error } {
+    let (kind, detail) = match outcome {
+        .Passed => ("passed", "")
+        .Rejected(faults) => ("rejected", "${faults.len()} problems")
+        .SetupFailed(why) => ("setup", why.clone())
+        .Stopped(why) => ("stopped", why.clone())
+    }
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM run WHERE repo = ${p.repo} AND commit_id = ${p.commit} AND version = $version")?
+        let run = tx.returning_one<RunId>(sql"INSERT INTO run(repo, commit_id, version, outcome, detail) VALUES(${p.repo}, ${p.commit}, $version, $kind, $detail) RETURNING id")?
+        if outcome is .Rejected(faults) {
+            for f in faults {
+                let _ = tx.exec(sql"INSERT INTO fault(run_id, code, message, owner, file, line) VALUES(${run.id}, ${f.code}, ${f.message}, ${f.owner}, ${f.file}, ${f.line.to_i64()})")?
+            }
+        }
+    }?
+}
+
+/// The saved outcome of `p` on `version`, or `.None` when it was never run.
+pub fn load(p: Project, version: str) -> Option<Outcome> needs { sql.Db } fails { sql.Error } {
+    let found = sql"SELECT repo, outcome, detail FROM run WHERE repo = ${p.repo} AND commit_id = ${p.commit} AND version = $version".query_opt<Record>()?
+    let .Some(record) = found else { return .None }
+    if record.outcome == "passed" { return .Some(.Passed) }
+    if record.outcome == "setup" { return .Some(.SetupFailed(record.detail.clone())) }
+    if record.outcome == "stopped" { return .Some(.Stopped(record.detail.clone())) }
+    let rows = sql"SELECT f.code, f.message, f.owner, f.file, f.line FROM fault f JOIN run r ON r.id = f.run_id WHERE r.repo = ${p.repo} AND r.commit_id = ${p.commit} AND r.version = $version ORDER BY f.rowid".query_as<FaultRow>()?
+    let faults: Vec<Fault> = []
+    for r in rows {
+        faults.push(Fault { code: r.code.clone(), message: r.message.clone(), owner: r.owner.clone(), file: r.file.clone(), line: r.line.to_u64() })
+    }
+    .Some(.Rejected(faults))
+}
+
+/// Why projects that passed on `old` are refused on `new`, most widespread first.
+pub fn causes(old: str, new: str) -> Vec<Cause> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT f.code, f.message, count(DISTINCT n.repo) AS projects, min(n.repo || ' ' || f.file || ':' || f.line) AS example
+        FROM run n
+        JOIN run o ON o.repo = n.repo AND o.commit_id = n.commit_id AND o.version = $old AND o.outcome = 'passed'
+        JOIN fault f ON f.run_id = n.id
+        WHERE n.version = $new AND n.outcome = 'rejected'
+        GROUP BY f.code, f.message
+        ORDER BY projects DESC, f.code, f.message
+        """.query_as<Cause>()?
+}

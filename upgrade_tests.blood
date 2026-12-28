@@ -1,0 +1,71 @@
+namespace bloodbump
+
+test "versions compare by number, not by text" {
+    assert is_newer("0.0.100", "0.0.25")
+    assert is_newer("0.1.0", "0.0.99")
+    assert !is_newer("0.0.25", "0.0.25")
+    assert !is_newer("0.0.9", "0.0.10")
+}
+
+test "only a plain version is accepted" {
+    assert is_version("0.0.25")
+    for bad in ["", "latest", "0.0", "v0.0.25", "0.0.25-rc1", "0..1", "0.0.25;ls", "0.0.1.2"] { assert !is_version(bad) }
+}
+
+test "the pin is read from the toolchain line only" {
+    assert pin_in("Package {\n    name: \"a\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.24\"\n}") == .Some("0.0.24")
+    assert pin_in("Package {\n    version: \"0.1.0\"\n}") == .None
+    assert pin_in("/// toolchain: \"0.0.9\"\nPackage {}") == .None
+}
+
+test "the compiler's report becomes problems with a place and advice" {
+    let output = "{\"ok\":false,\"diagnostics\":[\"[access] rejected view_escapes: borrowed view (borrowed at expr 4) (a:a.run) at m.blood:5:9 (expr 7)\\n   --> m.blood:5:9\"],\"work\":{}}"
+    let found = problems(read_check(output)?)
+    assert found.len() == 1
+    assert found[0].file == "m.blood"
+    assert found[0].line == 5
+    assert found[0].advice.contains(".clone()")
+    assert found[0].detail.contains("--> m.blood:5:9")
+}
+
+test "a failure with no diagnostics is never read as a pass" {
+    for output in ["{\"ok\":false,\"error\":\"no_project\",\"message\":\"no package here\"}", "not json", ""] {
+        let read: Option<Vec<Complaint>> = try read_check(output)
+        assert read.is_none()
+    }
+    assert read_check("{\"ok\":true,\"diagnostics\":[]}")?.len() == 0
+}
+
+test "a repair is kept only when it removes the problem without adding one" {
+    let a = complaint("view_escapes", "m.blood", 5)
+    let b = complaint("view_escapes", "m.blood", 9)
+    assert improves([a.clone(), b.clone()], [b.clone()], a.fault, 5)
+    assert !improves([a.clone()], [a.clone()], a.fault, 5)
+    assert !improves([a.clone()], [complaint("syntax_error", "m.blood", 5)], a.fault, 5)
+    assert !improves([a.clone()], [complaint("type_mismatch", "m.blood", 30)], a.fault, 5)
+    // Checking stops at the first bad stage, so a repair can uncover problems elsewhere.
+    assert improves([a.clone()], [complaint("type_mismatch", "other.blood", 3)], a.fault, 5)
+}
+
+test "only work that an upgrade could overwrite blocks it" {
+    assert !has_unsaved_work("")
+    assert !has_unsaved_work("?? result.json\n?? notes/todo.md\n")
+    assert has_unsaved_work(" M README.md\n")
+    assert has_unsaved_work("?? result.json\n?? src/new.blood\n")
+    assert has_unsaved_work("?? \"src/new file.blood\"\n")
+}
+
+test "repairs never leave the project" {
+    assert is_inside("src/a.blood")
+    for bad in ["", "/etc/x.blood", "../x.blood", "a/../../x.blood", ".blood/deps/x.blood"] { assert !is_inside(bad) }
+}
+
+test "a stopped upgrade says whether files changed" {
+    assert Upgrade.stopped(Refusal { why: "No." }, "0.0.24", "0.0.25").next == "No. Nothing was changed."
+    assert Upgrade.stopped(Refusal { why: "No.", changed: true }, "0.0.24", "0.0.25").next.contains("git status")
+    assert Upgrade.stopped(Refusal { why: "No." }, "", "").exit_code() == 2
+}
+
+priv fn complaint(code: str, file: str, line: u64) -> Complaint {
+    Complaint { fault: Fault { code: code.clone(), message: "m", owner: "", file: file.clone(), line }, text: "" }
+}

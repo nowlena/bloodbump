@@ -1,0 +1,54 @@
+namespace bloodbump
+
+priv const SHA: str = "0123456789abcdef0123456789abcdef01234567"
+
+priv fn ran(code: u8, stdout: str) -> std.sys.Output {
+    std.sys.Output { status: .Code(code), stdout: stdout.clone(), stderr: "", timed_out: false, elapsed_ms: 1 }
+}
+
+test "a project list reads repos, commits and folders" {
+    let projects = Project.parse_list("# ours\n\nowner/project $SHA\na/b $SHA apps/web\n")?
+    assert projects.len() == 2
+    assert projects[0] == Project { repo: "owner/project", commit: SHA, folder: "." }
+    assert projects[1].folder == "apps/web"
+    assert projects[1].slug() == "a__b"
+}
+
+test "a list entry cannot escape its folder or pass an option to git" {
+    for bad in ["../x $SHA", "a/.. $SHA", "-c/x $SHA", "a/b $SHA ../up", "a/b --upload-pack=x", "a/b HEAD", "a/b;ls $SHA"] {
+        assert (try Project.parse_list(bad)).is_err()
+    }
+}
+
+test "an offline check has no network, home folder or writable packages" {
+    let lab = Lab { root: "/lab", toolchains: "/tools" }
+    let p = Project { repo: "a/b", commit: SHA, folder: "." }
+    let args = lab.sandboxed(p, "0.0.24", .Offline, 10, ["check"]).args
+    assert !args.contains("--share-net")
+    assert args.contains("--clearenv")
+    assert std.text.join(args, " ").contains("--ro-bind /lab/packages/0.0.24 /packages")
+    assert lab.sandboxed(p, "0.0.24", .Online, 10, ["check"]).args.contains("--share-net")
+}
+
+test "each project and version gets its own compiler cache" {
+    let lab = Lab { root: "/lab", toolchains: "/tools" }
+    let a = Project { repo: "a/b", commit: SHA, folder: "." }
+    let b = Project { repo: "a/c", commit: SHA, folder: "." }
+    assert lab.cache(a, "0.0.24") != lab.cache(b, "0.0.24")
+    assert lab.cache(a, "0.0.24") != lab.cache(a, "0.0.23")
+}
+
+test "code is blamed only when the compiler points at a place" {
+    let ok = ran(0, "ok: check")
+    let refusal = "[load] rejected unbound_name: x (a.b) at a.blood:1:2\nerror: 1 definition(s) refused"
+    assert Outcome.judge(ok, ok, ok) == .Passed
+    assert Outcome.judge(ok, ok, ran(1, refusal)) is .Rejected(_)
+    assert Outcome.judge(ok, ok, ran(2, "error: source was superseded by a newer owner")) is .SetupFailed(_)
+}
+
+test "a run that was cut short is never a refusal" {
+    let ok = ran(0, "")
+    let partial = "[load] rejected unbound_name: x (a.b) at a.blood:1:2"
+    assert Outcome.judge(ok, ok, ran(124, partial)) == .Stopped("time limit")
+    assert Outcome.judge(ok, ok, ran(143, partial)) == .Stopped("memory limit")
+}

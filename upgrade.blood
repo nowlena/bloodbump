@@ -1,0 +1,373 @@
+namespace bloodbump
+
+/// One place that still needs an edit, with everything needed to make it.
+@derive(std.Json, Eq, Show)
+pub struct Problem {
+    pub code: str
+    pub file: str
+    /// Where the refused code starts, which can be above the line to edit.
+    pub line: u64
+    pub message: str
+    /// How to fix this kind of problem.
+    pub advice: str
+    /// The compiler's full text, with the code it refused.
+    pub detail: str
+}
+
+/// One edit the tool made and the compiler then accepted.
+@derive(std.Json, Eq, Show)
+pub struct Repair { pub file: str, pub line: u64, pub before: str, pub after: str }
+
+/// What an upgrade did and what is left. `next` always says what to do now.
+@derive(std.Json, Eq, Show)
+pub struct Upgrade {
+    /// `passes`, `needs_edits`, `tests_failed`, `failed_before` or `refused`.
+    pub status: str
+    pub from: str
+    pub to: str
+    /// What to do next, in one or two sentences.
+    pub next: str
+    pub problems: Vec<Problem> = []
+    pub repairs: Vec<Repair> = []
+    /// `passed`, `failed` or `not_run`.
+    pub tests: str = "not_run"
+    /// The end of the test output when tests failed.
+    pub test_output: str = ""
+    /// Path to Blood's own release notes for the new version, on this machine.
+    pub notes: str = ""
+}
+
+/// Whether a project is on the newest Blood.
+@derive(std.Json, Eq, Show)
+pub struct Currency { pub pinned: str, pub latest: str, pub current: bool, pub next: str }
+
+/// Why the tool stopped. `changed` is true once project files may have been edited.
+pub struct Refusal { pub why: str, pub changed: bool = false }
+
+@derive(std.Json)
+struct Checked { ok: bool, diagnostics: Vec<str> = [], message: str = "" }
+
+@derive(std.Json)
+struct Channel { release: Release }
+
+@derive(std.Json)
+struct Release { version: str }
+
+const CHANNEL: str = "https://anoma.ly/release/blood/cli/stable.json"
+
+/// Checks spent looking for repairs, so a badly broken project still finishes.
+const REPAIR_CHECKS: u64 = 60
+
+const MINUTE: u64 = 60_000_000_000
+
+/// A compiler complaint: the parsed fault and the text it came from.
+pub struct Complaint { fault: Fault, text: str }
+
+pub fn Upgrade.exit_code(u: Upgrade) -> u8 {
+    if u.status == "passes" { 0 } else if u.status == "refused" { 2 } else { 1 }
+}
+
+/// The result when the tool stopped early.
+pub fn Upgrade.stopped(r: Refusal, from: str, to: str) -> Upgrade {
+    let state = if r.changed { "Some files may already be changed: look at `git status`, and undo with `git restore .` if needed." } else { "Nothing was changed." }
+    Upgrade { status: "refused", from: from.clone(), to: to.clone(), next: "${r.why} $state" }
+}
+
+priv fn blood(dir: str, version: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("env")
+    cmd.args = ["BLOOD_TOOLCHAIN=$version", "BLOOD_TOOLCHAIN_AUTO=0", "blood"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 10 * MINUTE
+    cmd
+}
+
+/// The text between `toolchain: "` and the closing quote, or `.None` when the manifest pins nothing.
+pub fn pin_in(manifest: str) -> Option<str> {
+    for raw in manifest.lines() {
+        let line = raw.trim()
+        if !line.starts_with("toolchain:") { continue }
+        let parts = line.split("\"")
+        if parts.len() >= 2 && is_version(parts[1]) { return .Some(parts[1].clone()) }
+    }
+    .None
+}
+
+pub fn is_version(text: str) -> bool {
+    let parts = text.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts {
+        if p.is_empty() || p.len() > 6 { return false }
+        for i in 0..p.len() { if p.byte(i) < '0' || p.byte(i) > '9' { return false } }
+    }
+    true
+}
+
+/// Whether version `a` comes after version `b`.
+pub fn is_newer(a: str, b: str) -> bool {
+    let (x, y) = (a.split("."), b.split("."))
+    for i in 0..std.num.min(x.len(), y.len()) {
+        let (m, n) = (std.num.parse_u64(x[i]) ?? 0, std.num.parse_u64(y[i]) ?? 0)
+        if m != n { return m > n }
+    }
+    false
+}
+
+/// The project's pinned version. A workspace's manifest comes before a package's.
+pub fn pinned(dir: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Refusal } {
+    for name in ["workspace.blood", "package.blood"] {
+        let path = std.path.join(dir, name)
+        if std.sys.Fs.exists(path)? { return pin_in(std.sys.Fs.read_text(path)?) }
+    }
+    fail Refusal { why: "No workspace.blood or package.blood in $dir. Pass --dir with the project's top folder." }
+}
+
+/// The newest stable version, from the address Blood's own updater reads.
+pub fn latest() -> str needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-fsS", "--proto", "=https", "--max-time", "30", CHANNEL]
+    let answer = std.sys.Process.run_status(cmd)?
+    if !(answer.status is .Code(0)) { fail Refusal { why: "Could not reach $CHANNEL. Pass --to X.Y.Z instead." } }
+    let channel = std.json.decode<Channel>(answer.stdout) catch { _ => fail Refusal { why: "Could not read $CHANNEL. Pass --to X.Y.Z instead." } }
+    if !is_version(channel.release.version) { fail Refusal { why: "$CHANNEL named no version. Pass --to X.Y.Z instead." } }
+    channel.release.version.clone()
+}
+
+pub fn currency(dir: str) -> Currency needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let pin = pinned(dir)? ?? ""
+    let newest = latest()?
+    let current = !pin.is_empty() && !is_newer(newest, pin)
+    let next = if current { "Nothing to do." }
+        else if pin.is_empty() { "The project pins no version. Run `bloodbump upgrade --from X.Y.Z`, naming the version it works on now." }
+        else { "Run `bloodbump upgrade`." }
+    Currency { pinned: pin, latest: newest, current, next }
+}
+
+/// What the caller chose about safety and speed.
+@derive(Copy)
+pub struct Choices { pub run_tests: bool = true, pub allow_dirty: bool = false }
+
+/// Moves the project in `dir` to `to`, repairs what it can prove, and lists the rest.
+///
+/// Run it again after making edits: on the target version it only checks, repairs and tests.
+pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let moving = from != to
+    if moving && is_newer(from, to) { fail Refusal { why: "$to is older than $from." } }
+    if moving {
+        if !choices.allow_dirty { require_clean(dir)? }
+        install(from)?
+        install(to)?
+        std.sys.Stdio.eprintln("checking on $from")
+        let before = check(dir, from)?
+        if before.len() > 0 {
+            return Upgrade {
+                status: "failed_before", from: from.clone(), to: to.clone(), problems: problems(before),
+                next: "The project does not pass `blood check` on $from, so the upgrade was not started and nothing was changed. Fix these problems first, then run this again.",
+            }
+        }
+    }
+    else { install(to)? }
+    finish(dir, from, to, choices.run_tests) catch {
+        Refusal { why, .. } => fail Refusal { why, changed: true }
+        e => fail e
+    }
+}
+
+/// Everything that edits the project.
+priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    if from != to {
+        std.sys.Stdio.eprintln("moving to $to")
+        run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?
+        run_step(blood(dir, to, ["rewrite", "--to", to.clone(), "--from", from.clone(), "--apply", "--allow-dirty"]), "blood rewrite")?
+        if !(pinned(dir)? is .Some(now) && now == to) { run_step(blood(dir, to, ["toolchain", "use", to.clone()]), "blood toolchain use")? }
+    }
+    std.sys.Stdio.eprintln("checking on $to")
+    let left = check(dir, to)?
+    let repairs: Vec<Repair> = []
+    if left.len() > 0 { left = repair(dir, to, move left, mut repairs)? }
+    let result = Upgrade {
+        status: "passes", from: from.clone(), to: to.clone(), problems: problems(left), repairs,
+        next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
+    }
+    if result.problems.len() > 0 {
+        result.status = "needs_edits"
+        result.next = "Fix each entry in `problems` using its `advice`, then run the same command again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`."
+        return result
+    }
+    if !run_tests {
+        result.next = "`blood check` passes. Tests were skipped, so run `blood test`, then review the changes with `git diff`."
+        return result
+    }
+    std.sys.Stdio.eprintln("testing on $to")
+    let tested = std.sys.Process.run_status(blood(dir, to, ["test"]))?
+    if tested.status is .Code(0) { result.tests = "passed"; return result }
+    result.status = "tests_failed"
+    result.tests = "failed"
+    result.test_output = tail("${tested.stdout}\n${tested.stderr}", 60)
+    result.next = "The code compiles but its tests fail. Check whether they passed on $from. If they did, fix the change in behavior, starting with the files in `repairs`, then run the same command again."
+    result
+}
+
+priv fn notes(version: str) -> str { "~/.blood/toolchains/v$version/share/migrations/UPGRADE.md" }
+
+/// An upgrade edits files in place, so the way back is Git.
+priv fn require_clean(dir: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["status", "--porcelain", "--untracked-files=all"]
+    cmd.cwd = dir.clone()
+    let answer = std.sys.Process.run_status(cmd)?
+    if !(answer.status is .Code(0)) { fail Refusal { why: "$dir is not in a Git repository, so an upgrade could not be undone. Commit it to Git, or pass --allow-dirty." } }
+    if has_unsaved_work(answer.stdout) { fail Refusal { why: "There are uncommitted changes. Commit or stash them so the upgrade can be undone, or pass --allow-dirty." } }
+}
+
+/// Whether `git status --porcelain` lists anything an upgrade could overwrite for good. A new file that
+/// isn't Blood code is left alone by the upgrade, such as this tool's own output saved in the project.
+pub fn has_unsaved_work(status: str) -> bool {
+    for line in status.lines() {
+        if line.trim().is_empty() { continue }
+        if !line.starts_with("?? ") || line.contains(".blood") { return true }
+    }
+    false
+}
+
+priv fn install(version: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let probe = std.sys.command("env")
+    probe.args = ["BLOOD_TOOLCHAIN=$version", "BLOOD_TOOLCHAIN_AUTO=0", "blood", "--version"]
+    let found = std.sys.Process.run_status(probe)?
+    if found.status is .Code(0) && found.stdout.contains("blood $version") { return }
+    let cmd = std.sys.command("blood")
+    cmd.args = ["toolchain", "install", version.clone()]
+    run_step(cmd, "blood toolchain install $version")?
+    let again = std.sys.Process.run_status(probe)?
+    if !(again.status is .Code(0)) || !again.stdout.contains("blood $version") {
+        fail Refusal { why: "Blood $version could not be installed. Check that the version exists." }
+    }
+}
+
+priv fn run_step(cmd: std.sys.Command, name: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let answer = std.sys.Process.run_status(cmd)?
+    if !(answer.status is .Code(0)) { fail step_failed(name, answer) }
+}
+
+priv fn step_failed(name: str, answer: std.sys.Output) -> Refusal {
+    Refusal { why: "`$name` failed: ${tail("${answer.stdout}\n${answer.stderr}", 8)}" }
+}
+
+priv fn check(dir: str, version: str) -> Vec<Complaint> needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let answer = std.sys.Process.run_status(blood(dir, version, ["check", "--json", "--all-errors"]))?
+    read_check(answer.stdout) catch { _ => fail Refusal { why: "`blood check` on $version failed: ${tail("${answer.stdout}\n${answer.stderr}", 8)}" } }
+}
+
+/// Reads `blood check --json`. A failure that names no code is not something an edit can fix.
+pub fn read_check(output: str) -> Vec<Complaint> fails { std.json.Bad, Refusal } {
+    let checked = std.json.decode<Checked>(output)?
+    let found: Vec<Complaint> = []
+    for text in checked.diagnostics {
+        let faults = Fault.parse_all(text)
+        let fault = if faults.len() > 0 { faults[0].clone() } else { Fault { code: "error", message: text.clone(), owner: "", file: "", line: 0 } }
+        found.push(Complaint { fault, text: text.clone() })
+    }
+    if !checked.ok && found.len() == 0 { fail Refusal { why: checked.message.clone() } }
+    found
+}
+
+/// Tries small edits one at a time and keeps only those after which the compiler accepts that place.
+priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let left = start
+    let spent: u64 = 0
+    let at: u64 = 0
+    while at < left.len() && spent < REPAIR_CHECKS {
+        let target = left[at].fault.clone()
+        at += 1
+        if !may_need_clone(target.code) || !is_inside(target.file) { continue }
+        let path = std.path.join(dir, target.file)
+        if !std.sys.Fs.exists(path)? { continue }
+        let original = std.sys.Fs.read_text(path)?
+        let lines = original.split("\n")
+        let solved = false
+        for spot in spots(left[at - 1].text, target.file) {
+            if solved || spot.line > lines.len() { continue }
+            let line = lines[spot.line - 1].clone()
+            for candidate in clone_candidates(line, spot.column) {
+                if solved || spent >= REPAIR_CHECKS { break }
+                std.sys.write_text(path, with_line(original, spot.line, candidate))?
+                spent += 1
+                let now = check(dir, version) catch {
+                    e => { std.sys.write_text(path, original)?; fail e }
+                }
+                if improves(left, now, target, spot.line) {
+                    std.sys.Stdio.eprintln("repaired ${target.file}:${spot.line}")
+                    repairs.push(Repair { file: target.file.clone(), line: spot.line, before: line.trim(), after: candidate.trim() })
+                    left = now
+                    solved = true
+                }
+            }
+        }
+        if solved { at = 0 } else { std.sys.write_text(path, original)? }
+    }
+    left
+}
+
+/// Whether an edit to `line` removed `target` without causing a new problem in the same file.
+///
+/// Problems that appear in other files were hidden behind this one, so they don't count against it.
+pub fn improves(before: Vec<Complaint>, after: Vec<Complaint>, target: Fault, line: u64) -> bool {
+    for c in after {
+        let f = c.fault.clone()
+        if f == target || (f.file == target.file && f.line == line) { return false }
+        let known = before.any({ b => b.fault == f })
+        if !known && f.file == target.file && !may_need_clone(f.code) { return false }
+    }
+    true
+}
+
+/// Whether a path the compiler printed stays inside the project.
+pub fn is_inside(file: str) -> bool {
+    if file.is_empty() || file.starts_with("/") || file.starts_with(".blood/") { return false }
+    !file.split("/").any({ part => part == ".." })
+}
+
+pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
+    let found: Vec<Problem> = []
+    for c in complaints {
+        let f = c.fault.clone()
+        found.push(Problem { code: f.code.clone(), file: f.file.clone(), line: f.line, message: f.message.clone(), advice: advice(f.code), detail: c.text.clone() })
+    }
+    found
+}
+
+/// How to fix a kind of problem. Only advice seen to work on real projects is specific.
+pub fn advice(code: str) -> str {
+    if may_need_clone(code) || code == "live_view" {
+        return "An owned part is taken from a value that is only borrowed. Copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`."
+    }
+    if code == "non_exhaustive_match" {
+        return "The new version added cases to this enum. Run `blood show` with the enum's name, such as `blood show std.sys.IoKind`, to read what each case named in `message` means, then add an arm for each. Use `_ =>` only if one answer is right for every future case."
+    }
+    if code == "unbound_name" {
+        return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."
+    }
+    if code == "call_aliases" { return "Two arguments use the same value. Compute one into a local before the call." }
+    if code == "service_wiring" { return "Give the package the permission named in `message`, in its `Dep` in package.blood, or stop using it." }
+    "Read `detail`, then the file in `notes`. `blood guide upgrading` explains Blood's own steps."
+}
+
+priv fn tail(text: str, count: u64) -> str {
+    let kept: Vec<str> = []
+    for line in text.lines() { if !line.trim().is_empty() { kept.push(line.clone()) } }
+    let start = if kept.len() > count { kept.len() - count } else { 0 }
+    std.text.join(kept.slice(start, kept.len()), "\n")
+}
+
+/// The result as text for a person.
+pub fn Upgrade.text(u: Upgrade) -> str {
+    let out = "Blood ${u.from} -> ${u.to}: ${u.status}\n"
+    for r in u.repairs { out.push("\nrepaired ${r.file}:${r.line}\n  - ${r.before}\n  + ${r.after}\n") }
+    for p in u.problems { out.push("\n${p.detail}\n  advice: ${p.advice}\n") }
+    if !u.test_output.is_empty() { out.push("\n${u.test_output}\n") }
+    out.push("\nNext: ${u.next}\n")
+    out
+}

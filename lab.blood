@@ -1,0 +1,127 @@
+namespace bloodbump
+
+/// Where checks run and what they may use.
+pub struct Lab {
+    /// Working folder, given as an absolute path.
+    pub root: str
+    /// Folder holding `vX.Y.Z` toolchains, mounted read-only.
+    pub toolchains: str
+    pub bwrap: str = "bwrap"
+    pub memory_mb: u64 = 3500
+    pub jobs: u64 = 3
+}
+
+/// Whether a sandboxed step may reach the network.
+@derive(Copy, Eq, Show)
+pub enum Network { Online, Offline }
+
+const FETCH_SECONDS: u64 = 60
+const LOCK_SECONDS: u64 = 60
+const CHECK_SECONDS: u64 = 120
+
+/// Exit codes `timeout` and a killed scope answer with.
+const TIMED_OUT: u8 = 124
+const KILLED: u8 = 137
+const TERMINATED: u8 = 143
+
+priv fn Lab.source(lab: Lab, p: Project, version: str) -> str { "${lab.root}/work/${p.slug()}/$version/src" }
+pub fn Lab.cache(lab: Lab, p: Project, version: str) -> str { "${lab.root}/work/${p.slug()}/$version/cache" }
+priv fn Lab.packages(lab: Lab, version: str) -> str { "${lab.root}/packages/$version" }
+
+/// Runs `blood` on one project in a sandbox: no home folder, no credentials, a read-only toolchain,
+/// limited memory, and no network when `Offline`. Each run has its own compiler cache, because
+/// every project sits at the same path inside the sandbox and would otherwise share state.
+pub fn Lab.sandboxed(lab: Lab, p: Project, version: str, network: Network, seconds: u64, verb: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("timeout")
+    cmd.args = [
+        "$seconds", "systemd-run", "--user", "--scope", "-q",
+        "-p", "MemoryMax=${lab.memory_mb}M", "-p", "MemorySwapMax=0", "-p", "TasksMax=512",
+        lab.bwrap.clone(), "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+        "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+        "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+        "--dir", "/home/lab", "--ro-bind", "${lab.toolchains}/v$version", "/opt/blood",
+        "--bind", lab.source(p, version), "/work", "--bind", lab.cache(p, version), "/cache",
+        "--setenv", "HOME", "/home/lab", "--setenv", "PATH", "/opt/blood:/usr/bin:/bin",
+        "--setenv", "XDG_CACHE_HOME", "/cache", "--setenv", "BLOOD_PKG_CACHE", "/packages",
+        "--setenv", "BLOOD_TOOLCHAIN", "local", "--setenv", "BLOOD_TOOLCHAIN_AUTO", "0",
+        "--setenv", "BLOOD_JOBS", "2", "--setenv", "GIT_TERMINAL_PROMPT", "0",
+        "--chdir", if p.folder == "." { "/work" } else { "/work/${p.folder}" },
+    ]
+    let wired: Vec<str> = match network {
+        .Online => [
+            "--share-net", "--bind", lab.packages(version), "/packages",
+            "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf", "--ro-bind", "/etc/ssl", "/etc/ssl",
+            "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
+        ]
+        .Offline => ["--ro-bind", lab.packages(version), "/packages"]
+    }
+    cmd.args.append_move(move wired)
+    cmd.args.push("--")
+    cmd.args.push("blood")
+    for word in verb { cmd.args.push(word.clone()) }
+    cmd
+}
+
+/// Downloads one commit without history, hooks or the caller's Git settings.
+priv fn Lab.download(lab: Lab, p: Project, version: str) -> std.sys.Command {
+    let cmd = std.sys.command("timeout")
+    let script = "set -e; git init -q \"$$1\"; cd \"$$1\"; git fetch -q --depth 1 \"$$2\" \"$$3\"; git checkout -q FETCH_HEAD; rm -rf .git .blood"
+    cmd.args = [
+        "$FETCH_SECONDS", "env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+        "sh", "-c", script, "download", lab.source(p, version), "https://github.com/${p.repo}", p.commit.clone(),
+    ]
+    cmd
+}
+
+/// Judges every project on `version`. Answers one outcome per project, in order.
+pub fn Lab.judge(lab: Lab, projects: Vec<Project>, version: str) -> Vec<Outcome>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(lab.packages(version))?
+    for p in projects {
+        if std.sys.Fs.exists(lab.source(p, version))? { std.sys.Fs.remove_tree(lab.source(p, version))? }
+        std.sys.Fs.make_dir_all(lab.source(p, version))?
+        std.sys.Fs.make_dir_all(lab.cache(p, version))?
+    }
+    let downloads = std.sys.run_batch([lab.download(p, version) for p in projects], lab.jobs)?
+    let locks = std.sys.run_batch([lab.sandboxed(p, version, .Online, LOCK_SECONDS, ["pkg", "update"]) for p in projects], lab.jobs)?
+    let checks = std.sys.run_batch([lab.sandboxed(p, version, .Offline, CHECK_SECONDS, ["check", "--all-errors"]) for p in projects], lab.jobs)?
+    let outcomes: Vec<Outcome> = []
+    for i in 0..projects.len() {
+        outcomes.push(Outcome.judge(downloads[i], locks[i], checks[i]))
+        std.sys.Fs.remove_tree(lab.cache(projects[i], version))?
+    }
+    outcomes
+}
+
+/// Turns the three steps into one outcome, blaming the code only when the compiler points at it.
+pub fn Outcome.judge(download: std.sys.Output, lock: std.sys.Output, check: std.sys.Output) -> Outcome {
+    if !succeeded(download) { return .SetupFailed("download: ${last_line(download)}") }
+    if stop_reason(check) is .Some(reason) { return .Stopped(reason) }
+    if succeeded(check) { return .Passed }
+    let faults = Fault.parse_all("${check.stdout}\n${check.stderr}")
+    if faults.any({ f => !f.file.is_empty() }) { return .Rejected(faults) }
+    if !succeeded(lock) { return .SetupFailed("packages: ${last_line(lock)}") }
+    .SetupFailed(last_line(check))
+}
+
+priv fn succeeded(run: std.sys.Output) -> bool { run.status is .Code(0) }
+
+priv fn stop_reason(run: std.sys.Output) -> Option<str> {
+    match run.status {
+        .Code(code) => {
+            if code == TIMED_OUT { .Some("time limit") }
+            else if code == KILLED || code == TERMINATED { .Some("memory limit") }
+            else { .None }
+        }
+        .Signal(number) => .Some("signal $number")
+        .Unknown => .Some("unknown exit")
+    }
+}
+
+priv fn last_line(run: std.sys.Output) -> str {
+    let last = "exit without a message"
+    for line in "${run.stdout}\n${run.stderr}".lines() {
+        if !line.trim().is_empty() { last = line.trim() }
+    }
+    last
+}

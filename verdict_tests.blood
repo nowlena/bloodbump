@@ -1,0 +1,15 @@
+namespace bloodbump
+
+priv fn refused() -> Outcome { .Rejected([Fault { code: "type_mismatch", message: "m", owner: "", file: "a.blood", line: 1 }]) }
+
+test "only a pass followed by a refusal blames the new version" {
+    assert Verdict.compare(.Passed, refused()) == .Broke
+    assert Verdict.compare(refused(), refused()) == .AlreadyBroken
+    assert Verdict.compare(refused(), .Passed) == .Fixed
+}
+
+test "a project that was never judged is never called broken" {
+    assert Verdict.compare(.Passed, .SetupFailed("no network")) == .Unknown
+    assert Verdict.compare(.Passed, .Stopped("out of memory")) == .Unknown
+    assert Verdict.compare(.SetupFailed("no network"), refused()) == .Unknown
+}

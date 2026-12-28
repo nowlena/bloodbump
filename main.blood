@@ -1,0 +1,176 @@
+/// `bloodbump`: moves Blood projects to a new Blood version, and finds what each version breaks.
+namespace bloodbump
+
+/// Move a Blood project to a new version of Blood and fix what the new version breaks
+@derive(cli.Command)
+@cli.Command(name: "bloodbump", after_help: "Exit codes: 0 done, 1 work is left, 2 stopped early. `next` in the output says what to do.")
+pub enum Tool {
+    /// Upgrade a project, repair what can be proven, and list what is left
+    Upgrade(UpgradeOptions),
+    /// Say whether a project is on the newest Blood
+    Status(StatusOptions),
+    /// Check many public projects on two versions and group what broke
+    Compare(Compare),
+}
+
+@derive(cli.Command)
+pub struct UpgradeOptions {
+    @cli.Command(help: "The project's top folder", default: ".")
+    dir: str,
+    @cli.Command(help: "Version to move to (default: the newest)", default: "")
+    to: str,
+    @cli.Command(help: "Version it works on now (default: the one it pins)", default: "")
+    from: str,
+    @cli.Command(help: "Print one JSON object on stdout")
+    json: bool,
+    @cli.Command(help: "Skip `blood test`")
+    no_test: bool,
+    @cli.Command(help: "Upgrade even with uncommitted changes")
+    allow_dirty: bool,
+}
+
+@derive(cli.Command)
+pub struct StatusOptions {
+    @cli.Command(help: "The project's top folder", default: ".")
+    dir: str,
+    @cli.Command(help: "Print one JSON object on stdout")
+    json: bool,
+}
+
+@derive(cli.Command)
+pub struct Compare {
+    @cli.Command(help: "Version the projects should already work on")
+    old: str,
+    @cli.Command(help: "Version to try")
+    new: str,
+    @cli.Command(help: "File of `owner/name commit [folder]` lines")
+    projects: str,
+    @cli.Command(help: "Absolute path of the working folder", default: "/tmp/bloodbump")
+    root: str,
+    @cli.Command(help: "Absolute path of the folder holding vX.Y.Z toolchains")
+    toolchains: str,
+    @cli.Command(help: "Path to bubblewrap", default: "bwrap")
+    bwrap: str,
+    @cli.Command(help: "History database", default: "bloodbump.db")
+    db: str,
+    @cli.Command(help: "Projects to check at once", default: "3")
+    jobs: u64,
+}
+
+/// Runs whatever has no saved outcome yet, so an interrupted comparison picks up where it stopped.
+priv fn judge_missing(lab: Lab, projects: Vec<Project>, version: str)
+    needs { sql.Db, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    let todo: Vec<Project> = []
+    for p in projects {
+        if load(p, version)?.is_none() { todo.push(p.clone()) }
+    }
+    let at: u64 = 0
+    while at < todo.len() {
+        let end = std.num.min(at + lab.jobs * 4, todo.len())
+        let wave = todo.slice(at, end)
+        let outcomes = lab.judge(wave, version)?
+        for i in 0..wave.len() { save(wave[i], version, outcomes[i])? }
+        at = end
+        std.sys.Stdio.eprintln("$version: $at of ${todo.len()} checked")
+    }
+}
+
+/// The plain-text comparison, from saved outcomes only.
+pub fn report(projects: Vec<Project>, old: str, new: str) -> str needs { sql.Db } fails { sql.Error } {
+    let counts: [u64; 5] = [0; 5]
+    let broke = ""
+    let unknown = ""
+    for p in projects {
+        let .Some(before) = load(p, old)? else { continue }
+        let .Some(after) = load(p, new)? else { continue }
+        match Verdict.compare(before, after) {
+            .StillWorks => counts[0] += 1
+            .Broke => { counts[1] += 1; broke.push("  ${p.repo}\n") }
+            .Fixed => counts[2] += 1
+            .AlreadyBroken => counts[3] += 1
+            .Unknown => { counts[4] += 1; unknown.push("  ${p.repo}: ${reason(before, after)}\n") }
+        }
+    }
+    let text = "Blood $old -> $new\n\n${counts[0]} still work\n${counts[1]} broke\n${counts[2]} started working\n${counts[3]} were already broken\n${counts[4]} could not be judged\n"
+    if !broke.is_empty() {
+        text.push("\nBroke:\n$broke\nCauses:\n")
+        for c in causes(old, new)? { text.push("  ${c.projects} | ${c.code} | ${c.message} | ${c.example}\n") }
+    }
+    if !unknown.is_empty() { text.push("\nNot judged:\n$unknown") }
+    text
+}
+
+priv fn reason(before: Outcome, after: Outcome) -> str {
+    for outcome in [before.clone(), after.clone()] {
+        match outcome {
+            .SetupFailed(why) => return "setup: $why"
+            .Stopped(why) => return "stopped: $why"
+            .Passed | .Rejected(_) => ()
+        }
+    }
+    ""
+}
+
+priv fn compare(opts: Compare) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try {
+        let projects = Project.parse_list(std.sys.Fs.read_text(opts.projects)?)?
+        let lab = Lab { root: opts.root.clone(), toolchains: opts.toolchains.clone(), bwrap: opts.bwrap.clone(), jobs: opts.jobs }
+        provide { sql.sqlite.Open(opts.db, .{}) } {
+            let _ = sql.migrate(migrations())?
+            judge_missing(lab, projects, opts.old)?
+            judge_missing(lab, projects, opts.new)?
+            std.sys.Stdio.write_out(report(projects, opts.old, opts.new)?)?
+        }
+        0
+    } catch {
+        BadProject { line } => { std.sys.Stdio.eprintln("bloodbump: line $line of the project list is not `owner/name commit [folder]`"); 2 }
+        std.Malformed => { std.sys.Stdio.eprintln("bloodbump: the project list is not UTF-8 text"); 2 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("bloodbump: $path: ${kind.message()}"); 1 }
+        e => { std.sys.Stdio.eprintln("bloodbump: history: $e"); 1 }
+    }
+}
+
+priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let from = opts.from.clone()
+    let to = opts.to.clone()
+    let result = try {
+        for v in [from.clone(), to.clone()] {
+            if !v.is_empty() && !is_version(v) { fail Refusal { why: "`$v` is not a version like 0.0.25." } }
+        }
+        let dir = std.sys.Fs.resolve(opts.dir)?
+        let pin = pinned(dir)?
+        if from.is_empty() { from = pin ?? fail Refusal { why: "The project pins no version. Pass --from with the version it works on now." } }
+        if to.is_empty() { to = latest()? }
+        upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty })?
+    } catch {
+        Refusal { why, changed } => Upgrade.stopped(Refusal { why, changed }, from, to)
+        std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: "$path: ${kind.message()}.", changed: true }, from, to)
+        std.Malformed => Upgrade.stopped(Refusal { why: "A project file is not UTF-8 text.", changed: true }, from, to)
+    }
+    let text = if opts.json { std.json.encode(result) } else { result.text() }
+    std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError => return 2 }
+    result.exit_code()
+}
+
+priv fn run_status(opts: StatusOptions) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try {
+        let c = currency(std.sys.Fs.resolve(opts.dir)?)?
+        let text = if opts.json { std.json.encode(c) } else { "pinned ${c.pinned}, newest ${c.latest}. ${c.next}" }
+        std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError => return 2 }
+        if c.current { 0 } else { 1 }
+    } catch {
+        Refusal { why, .. } => { std.sys.Stdio.eprintln("bloodbump: $why"); 2 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("bloodbump: $path: ${kind.message()}"); 2 }
+        std.Malformed => { std.sys.Stdio.eprintln("bloodbump: the manifest is not UTF-8 text"); 2 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli.run<Tool>({ tool => match tool {
+            .Upgrade(opts) => run_upgrade(opts)
+            .Status(opts) => run_status(opts)
+            .Compare(opts) => compare(opts)
+        } })
+    }
+}

@@ -1,0 +1,47 @@
+namespace bloodbump
+
+priv const COMMIT: str = "0123456789abcdef0123456789abcdef01234567"
+
+priv fn project(repo: str) -> Project { Project { repo: repo.clone(), commit: COMMIT, folder: "." } }
+
+priv fn renamed(file: str) -> Outcome {
+    .Rejected([Fault { code: "unbound_name", message: "ui.motion.SNAP is not bound", owner: "app.draw", file: file.clone(), line: 7 }])
+}
+
+/// Runs the same checks on a database file as in memory: a file store reads and writes on
+/// different connections, which an in-memory one never shows.
+priv fn check_history() needs { sql.Db } fails { sql.Error } {
+    let (a, b, c) = (project("x/a"), project("x/b"), project("x/c"))
+    for p in [a.clone(), b.clone()] { save(p, "1", .Passed)?; save(p, "2", renamed("${p.slug()}.blood"))? }
+    save(c, "1", renamed("c.blood"))?
+    save(c, "2", renamed("c.blood"))?
+
+    assert load(a, "2")? == .Some(renamed("x__a.blood"))
+    assert load(a, "3")? == .None
+    let found = causes("1", "2")?
+    assert found.len() == 1
+    assert found[0].projects == 2
+    let text = report([a.clone(), b.clone(), c.clone()], "1", "2")?
+    assert text.contains("2 broke")
+    assert text.contains("1 were already broken")
+
+    save(a, "2", .Passed)?
+    assert load(a, "2")? == .Some(.Passed)
+    assert causes("1", "2")?[0].projects == 1
+}
+
+test "history groups one cause across projects and leaves out what was already broken" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } { check_history()? }
+}
+
+test "history behaves the same in a file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodbump")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("h.db")?
+        provide { sql.sqlite.Open(path, .{}) } {
+            let _ = sql.migrate(migrations())?
+            check_history()?
+        }
+    }
+}

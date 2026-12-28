@@ -1,0 +1,69 @@
+namespace bloodbump
+
+/// One public project, fixed to a commit so both versions judge the same code.
+@derive(Eq, Show)
+pub struct Project {
+    /// `owner/name` on GitHub.
+    pub repo: str
+    pub commit: str
+    /// Folder holding the package or workspace manifest, `.` for the top.
+    pub folder: str
+}
+
+@derive(Copy)
+pub struct BadProject { pub line: u64 }
+
+/// Reads `owner/name commit [folder]` lines. Blank lines and `#` comments are skipped.
+///
+/// Values reach a shell-free `git` command, but they are still held to a narrow alphabet.
+pub fn Project.parse_list(text: str) -> Vec<Project> fails { BadProject } {
+    let projects: Vec<Project> = []
+    let number: u64 = 0
+    for line in text.lines() {
+        number += 1
+        let words = line.split_whitespace()
+        if words.len() == 0 || words[0].starts_with("#") { continue }
+        if words.len() > 3 || words.len() < 2 { fail BadProject { line: number } }
+        let folder = if words.len() == 3 { words[2].clone() } else { "." }
+        if !is_repo(words[0]) || !is_commit(words[1]) || !is_folder(folder) { fail BadProject { line: number } }
+        projects.push(Project { repo: words[0].clone(), commit: words[1].clone(), folder })
+    }
+    projects
+}
+
+/// A folder name for the project that cannot collide or leave its parent.
+pub fn Project.slug(p: Project) -> str { p.repo.replace("/", "__") }
+
+priv fn is_plain(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+}
+
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() || s == "." || s == ".." || s.starts_with("-") { return false }
+    for i in 0..s.len() {
+        if !is_plain(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_repo(s: str) -> bool {
+    let parts = s.split("/")
+    parts.len() == 2 && is_name(parts[0]) && is_name(parts[1])
+}
+
+priv fn is_commit(s: str) -> bool {
+    if s.len() != 40 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+priv fn is_folder(s: str) -> bool {
+    if s == "." { return true }
+    for part in s.split("/") {
+        if !is_name(part) { return false }
+    }
+    true
+}

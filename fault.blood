@@ -1,0 +1,69 @@
+namespace bloodbump
+
+/// One problem the compiler reported, taken from its text output.
+@derive(Eq, Show)
+pub struct Fault {
+    /// The compiler's own code, such as `unbound_name`, or `error` when it printed none.
+    pub code: str
+    pub message: str
+    /// The definition being judged, empty when the compiler named none.
+    pub owner: str
+    /// Path inside the project, empty when the compiler named no place.
+    pub file: str
+    pub line: u64
+}
+
+/// Reads every fault in `output`. Source excerpts and hints are skipped.
+///
+/// A fault reads `[stage] rejected code: message (owner) at file.blood:line:col`, or `error: message`.
+pub fn Fault.parse_all(output: str) -> Vec<Fault> {
+    let faults: Vec<Fault> = []
+    for line in output.lines() {
+        if parse_fault(line) is .Some(fault) {
+            if !faults.contains(fault) { faults.push(fault.clone()) }
+        }
+    }
+    faults
+}
+
+priv fn parse_fault(line: str) -> Option<Fault> {
+    if line.starts_with("error: ") {
+        // The closing tally, `error: 2 definition(s) refused`, repeats faults already listed.
+        if line.ends_with("definition(s) refused") { return .None }
+        return .Some(Fault { code: "error", message: line[7..].clone(), owner: "", file: "", line: 0 })
+    }
+    if !line.starts_with("[") { return .None }
+    let staged = std.text.split_once(line, "] rejected ") catch { std.NotFound => return .None }
+    let coded = std.text.split_once(staged.after, ": ") catch { std.NotFound => return .None }
+    let at = place_start(coded.after)
+    let (raw, owner) = split_owner(coded.after[..at].clone())
+    let message = without_position(raw)
+    if at == coded.after.len() {
+        return .Some(Fault { code: coded.before, message, owner, file: "", line: 0 })
+    }
+    let place = coded.after[at + 4..].clone().split(":")
+    .Some(Fault { code: coded.before, message, owner, file: place[0].clone(), line: std.num.parse_u64(place[1]) ?? 0 })
+}
+
+/// Where the trailing ` at file.blood:line` begins, or the length of `text` when it has none.
+priv fn place_start(text: str) -> u64 {
+    let at = std.text.rfind(text, " at ") catch { std.NotFound => return text.len() }
+    let place = text[at + 4..].clone().split(":")
+    if place.len() >= 2 && place[0].ends_with(".blood") { at } else { text.len() }
+}
+
+/// Splits `message (owner)`. Brackets holding spaces are part of the message.
+priv fn split_owner(text: str) -> (str, str) {
+    if !text.ends_with(")") { return (text.clone(), "") }
+    let open = std.text.rfind(text, " (") catch { std.NotFound => return (text.clone(), "") }
+    let owner = text[open + 2..text.len() - 1].clone()
+    if owner.contains(" ") { return (text.clone(), "") }
+    (text[..open].clone(), owner)
+}
+
+/// Drops the compiler's internal position, ` (borrowed at expr 44)`, which differs in every project
+/// and would keep one cause from being counted as one.
+priv fn without_position(message: str) -> str {
+    let at = std.text.rfind(message, " (borrowed at expr ") catch { std.NotFound => return message.clone() }
+    if message.ends_with(")") { message[..at].clone() } else { message.clone() }
+}

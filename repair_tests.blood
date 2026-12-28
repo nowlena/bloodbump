@@ -1,0 +1,30 @@
+namespace bloodbump
+
+test "a spread, a loop field and a match subject are cloned where the compiler points" {
+    assert clone_candidates("    let a = Screen { scale: scale, ..s }", 40).contains("    let a = Screen { scale: scale, ..s.clone() }")
+    assert clone_candidates("            mesh: move p.mesh,", 24)[0] == "            mesh: p.mesh.clone(),"
+    assert clone_candidates("    out[i] = match f.items[i + 1] {", 20)[0] == "    out[i] = match f.items[i + 1].clone() {"
+}
+
+test "a value being changed, a name and a call are never cloned" {
+    for text in clone_candidates("    let total = add(mut s.count, size: n)", 1) {
+        assert !text.contains("s.count.clone()")
+        assert !text.contains("total.clone()")
+        assert !text.contains("add.clone()")
+        assert !text.contains("size.clone()")
+    }
+    for text in clone_candidates("    s.count += other.count", 5) { assert !text.contains("s.count.clone()") }
+}
+
+test "spots lists the refused place before where the loan began" {
+    let text = "[access] rejected view_escapes: x (a.b) at m.blood:186:32\n   --> m.blood:186:32\n    |\n at m.blood:183:9: borrowed here\n   --> m.blood:183:9\n   --> other.blood:1:1"
+    let found = spots(text, "m.blood")
+    assert found.len() == 2
+    assert found[0] == Spot { line: 186, column: 32 }
+    assert found[1] == Spot { line: 183, column: 9 }
+}
+
+test "replacing a line leaves every other line alone" {
+    assert with_line("a\nb\nc\n", 2, "B") == "a\nB\nc\n"
+    assert with_line("a\nb", 9, "B") == "a\nb"
+}
