@@ -251,7 +251,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     let offers: Vec<Offer> = []
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: with_offers(problems(left), offers), repairs, rewritten,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), if left.is_empty() { [] } else { Note.parse_all(release_rules(to)?) }), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
     if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
@@ -460,15 +460,15 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     left
 }
 
-/// Blood's own list of names that moved, from every release up to `version`.
-priv fn moved_names(version: str) -> Vec<Rename> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    let found: Vec<Rename> = []
+/// Blood's own lists of names that moved or changed, from every release up to `version`.
+priv fn release_rules(version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let found = ""
     let home = std.sys.command("sh")
     home.args = ["-c", "printf %s \"$$HOME\""]
     let folder = "${std.sys.Process.run_status(home)?.stdout}/.blood/toolchains/v$version/share/migrations"
     if !std.sys.Fs.exists(folder)? { return found }
     for entry in std.sys.Fs.list(folder)? {
-        if entry.name.starts_with("to-") && entry.name.ends_with(".blood") { found.append_move(Rename.parse_all(std.sys.Fs.read_text(std.path.join(folder, entry.name))?)) }
+        if entry.name.starts_with("to-") && entry.name.ends_with(".blood") { found.push("${std.sys.Fs.read_text(std.path.join(folder, entry.name))?}\n") }
     }
     found
 }
@@ -480,7 +480,7 @@ priv fn moved_names(version: str) -> Vec<Rename> needs { std.sys.Fs, std.sys.Pro
 priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start.clone()
-    let rules = moved_names(version)?
+    let rules = Rename.parse_all(release_rules(version)?)
     // Fixing one place can reveal the next in the same file. Each round must change something to go on.
     for _round in 0..REPAIR_CHECKS {
         let edits: Vec<Edit> = []
@@ -560,6 +560,16 @@ pub fn improves(before: Vec<Complaint>, after: Vec<Complaint>, target: Fault, li
 pub fn is_inside(file: str) -> bool {
     if file.is_empty() || file.starts_with("/") || file.starts_with(".blood/") { return false }
     !file.split("/").any({ part => part == ".." })
+}
+
+/// `all` with what Blood says about the name each one trips over, unless the compiler said it already.
+pub fn with_notes(all: Vec<Problem>, notes: Vec<Note>) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    for p in all {
+        let note = Note.for_problem(p.detail, notes)
+        if note is .Some(n) && !p.message.contains(n.message) { out.push(Problem { advice: "Blood's own note on `${n.symbol}`: ${n.message}. ${p.advice}", ..p.clone() }) } else { out.push(p.clone()) }
+    }
+    out
 }
 
 /// `all` with the exact line to add where one was tried.

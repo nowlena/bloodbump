@@ -112,3 +112,39 @@ pub fn without_copy(before: str, now: str, number: u64, column: u64) -> str {
     lines[number - 1] = "${line[..at]}${line[at + 11..]}"
     std.text.join(lines, "\n")
 }
+
+/// What Blood says about one name that changed.
+@derive(Eq, Show)
+pub struct Note { pub symbol: str, pub message: str }
+
+/// Reads the `.Note` entries in one of Blood's migration files.
+pub fn Note.parse_all(rules: str) -> Vec<Note> {
+    let found: Vec<Note> = []
+    for raw in rules.lines() {
+        let line = raw.trim()
+        if !line.starts_with(".Note { symbol: \"") { continue }
+        let symbol = line.split("\"")[1].clone()
+        let said = std.text.split_once(line, "\", message: \"") catch { std.NotFound => continue }
+        let message = std.text.split_once(said.after, "\", origin: ") catch { std.NotFound => continue }
+        found.push(Note { symbol, message: message.before.replace("\\\"", "\"") })
+    }
+    found
+}
+
+/// The note about the longest name that the refused line in `detail` uses.
+pub fn Note.for_problem(detail: str, notes: Vec<Note>) -> Option<Note> {
+    let code = ""
+    // The compiler shows the line as `12 | code`.
+    for line in detail.lines() {
+        let parts = std.text.split_once(line, " | ") catch { std.NotFound => continue }
+        if (std.num.parse_u64(parts.before.trim()) ?? 0) > 0 { code = parts.after; break }
+    }
+    let best: Option<Note> = .None
+    let longest: u64 = 0
+    for n in notes {
+        if n.symbol.len() <= longest || !n.symbol.contains(".") { continue }
+        // Renaming the name to something else changes the line only where it is used whole.
+        if (Rename { from: n.symbol.clone(), to: "?" }).apply(code) != code { longest = n.symbol.len(); best = .Some(n.clone()) }
+    }
+    best
+}
