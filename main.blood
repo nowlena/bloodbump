@@ -139,8 +139,12 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Proc
         }
         let dir = std.sys.Fs.resolve(opts.dir)?
         let pin = pinned(dir)?
-        if from.is_empty() { from = pin ?? guessed(dir)? ?? fail unknown_version(if to.is_empty() { latest()? } else { to.clone() }) }
+        if from.is_empty() { from = pin.clone() ?? guessed(dir)? ?? fail unknown_version(if to.is_empty() { latest()? } else { to.clone() }) }
         if to.is_empty() { to = latest()? }
+        // Checking it as if it had moved already would skip everything that protects the code on the way.
+        if from == to && pin is .Some(old) && old != to {
+            fail Refusal { why: "The project still pins Blood $old. To upgrade it, run this again without `--from`. If its code is already on $to, change the pin to $to first." }
+        }
         upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty })?
     } catch {
         Refusal { why, trace } => Upgrade.stopped(Refusal { why, trace }, from, to)
