@@ -1,0 +1,15 @@
+{
+  "name": "bloodbump-commits",
+  "description": "Checks commit messages. The program itself needs none of this.",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "prepare": "cp .githooks/commit-msg \"$(git rev-parse --git-path hooks)/commit-msg\""
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0"
+  }
+}

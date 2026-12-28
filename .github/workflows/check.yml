@@ -11,6 +11,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - name: Check commit messages
+        run: |
+          npx --yes pnpm@10.33.4 install --frozen-lockfile --ignore-scripts
+          # After a force push the old commit is gone, so check only the newest one.
+          git cat-file -e "$BASE^{commit}" 2> /dev/null || BASE=HEAD~1
+          node_modules/.bin/commitlint --from "$BASE" --to HEAD --verbose
+          if [ -n "$TITLE" ]; then printf '%s\n' "$TITLE" | node_modules/.bin/commitlint --verbose; fi
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TITLE: ${{ github.event.pull_request.title }}
       - uses: ./.github/actions/blood
       - run: blood check
       - run: blood test

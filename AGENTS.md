@@ -32,6 +32,18 @@ blood check && blood test && blood lint && blood build bloodbump.main -o ./blood
 | `scripts/smoke.sh` | Upgrades a small broken project from start to finish |
 | `scripts/stay-current.sh` | Upgrades this repository with its own tool |
 
+## Commits
+
+Write `type(scope): Summary`, as in `fix(repair): Keep the comment after a cloned value`. A changelog can
+be made from these, so say what changed for the person running the tool. Mark a change that breaks how
+people use it with `!`, as in `feat(cli)!: Rename a status`.
+
+- Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`.
+- Scopes: `cli`, `upgrade`, `repair`, `compare`, `install`, `release`, `site`, `docs`, `deps`, `ci`.
+
+`commitlint.config.js` holds the rules. Run `pnpm install` once in a new checkout to check each commit as you
+make it. GitHub checks them too, and pull request titles.
+
 ## Rules
 
 - The JSON fields, status names and exit codes are what agents rely on. Change them only with the README.

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Holds every commit message to commitlint.config.js. `pnpm install` puts this in place.
+exec pnpm exec commitlint --edit "$1"
