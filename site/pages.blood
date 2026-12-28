@@ -106,7 +106,7 @@ priv fn statuses() -> Vec<Status> {
         Status { name: "tests_failed", code: "1", meaning: "The code compiles, but tests fail. `test_output` has the end of the output." },
         Status { name: "tests_not_run", code: "1", meaning: "The code compiles, but the tests need Clang 16 or newer, which this machine doesn't have." },
         Status { name: "failed_before", code: "1", meaning: "The project already failed on its old version. Nothing was changed." },
-        Status { name: "refused", code: "2", meaning: "It stopped early. `next` says why, and whether files may have changed." },
+        Status { name: "refused", code: "2", meaning: "It stopped early. `next` says why, whether files were changed, and how to undo that." },
     ]
 }
 

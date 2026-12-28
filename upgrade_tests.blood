@@ -76,7 +76,7 @@ test "a missing Clang is not mistaken for failing tests" {
 
 test "a stopped upgrade says whether files changed" {
     assert Upgrade.stopped(Refusal { why: "No." }, "0.0.24", "0.0.25").next == "No. Nothing was changed."
-    assert Upgrade.stopped(Refusal { why: "No.", changed: true }, "0.0.24", "0.0.25").next.contains("git status")
+    assert Upgrade.stopped(Refusal { why: "No.", trace: .Edited }, "0.0.24", "0.0.25").next.contains("git status")
     assert Upgrade.stopped(Refusal { why: "No." }, "", "").exit_code() == 2
 }
 

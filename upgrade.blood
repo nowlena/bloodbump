@@ -19,7 +19,7 @@ pub struct Problem {
 pub struct Repair {
     pub file: str
     pub line: u64
-    /// Why it was made: `rename`, `syntax`, `dependency`, `bound` or `clone`.
+    /// Why it was made: `rename`, `syntax`, `dependency`, `bound`, `clone`.
     pub kind: str
     pub before: str
     pub after: str
@@ -56,8 +56,8 @@ pub struct Upgrade {
 @derive(std.Json, Eq, Show)
 pub struct Currency { pub pinned: str, pub latest: str, pub current: bool, pub next: str }
 
-/// Why the tool stopped. `changed` is true once project files may have been edited.
-pub struct Refusal { pub why: str, pub changed: bool = false }
+/// Why the tool stopped, and what that left behind.
+pub struct Refusal { pub why: str, pub trace: Trace = .Nothing }
 
 @derive(std.Json)
 struct Checked { ok: bool, diagnostics: Vec<str> = [], message: str = "" }
@@ -87,8 +87,7 @@ pub fn Upgrade.exit_code(u: Upgrade) -> u8 {
 
 /// The result when the tool stopped early.
 pub fn Upgrade.stopped(r: Refusal, from: str, to: str) -> Upgrade {
-    let state = if r.changed { "Some files may already be changed: look at `git status`, and undo with `git restore .` if needed." } else { "Nothing was changed." }
-    Upgrade { status: "refused", from: from.clone(), to: to.clone(), next: "${r.why} $state" }
+    Upgrade { status: "refused", from: from.clone(), to: to.clone(), next: "${r.why}${if r.why.ends_with(".") { "" } else { "." }} ${r.trace.text()}" }
 }
 
 priv fn blood(dir: str, version: str, args: Vec<str>) -> std.sys.Command {
@@ -192,41 +191,46 @@ pub struct Choices { pub run_tests: bool = true, pub allow_dirty: bool = false }
 ///
 /// Run it again after making edits: on the target version it only checks, repairs and tests.
 pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
     let moving = from != to
     if moving && is_newer(from, to) { fail Refusal { why: "$to is older than $from." } }
-    if moving {
-        if !choices.allow_dirty { require_clean(dir)? }
-        install(from)?
-        install(to)?
-        fetch(dir, from)?
-        std.sys.Stdio.eprintln("checking on $from")
-        let before = check(dir, from)?
-        if before.len() > 0 {
-            return Upgrade {
-                status: "failed_before", from: from.clone(), to: to.clone(), problems: problems(before),
-                next: "The project does not pass `blood check` on $from, so the upgrade was not started and nothing was changed. Fix these problems first, then run this again.",
-            }
-        }
-    }
-    else {
-        install(to)?
-        fetch(dir, to)?
-    }
-    if moving {
-        let copies = compare_copies(dir, copied_packages(dir)?, to)?
-        if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies)? }
-    }
-    finish(dir, from, to, choices.run_tests) catch {
-        Refusal { why, .. } => fail Refusal { why, changed: true }
-        e => fail e
+    if moving && !choices.allow_dirty { require_clean(dir)? }
+    let start = snapshot(dir)?
+    move_project(dir, from, to, choices.run_tests) catch {
+        Refusal { why, .. } => fail Refusal { why, trace: start.trace(dir)? }
+        std.sys.IoError { path, kind } => fail Refusal { why: "$path: ${kind.message()}.", trace: start.trace(dir)? }
+        std.Malformed => fail Refusal { why: "A project file is not UTF-8 text.", trace: start.trace(dir)? }
     }
 }
 
-/// Stops before editing a project that keeps its own copies of Blood's packages.
+priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    if from == to {
+        install(to)?
+        fetch(dir, to)?
+        return finish(dir, from, to, run_tests)?
+    }
+    install(from)?
+    install(to)?
+    fetch(dir, from)?
+    std.sys.Stdio.eprintln("checking on $from")
+    let wrong = check(dir, from)?
+    if wrong.len() > 0 {
+        return Upgrade {
+            status: "failed_before", from: from.clone(), to: to.clone(), problems: problems(wrong),
+            next: "The project does not pass `blood check` on $from, so the upgrade was not started and nothing was changed. Fix these problems first, then run this again.",
+        }
+    }
+    let copies = compare_copies(dir, copied_packages(dir)?, to)?
+    if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies)? }
+    finish(dir, from, to, run_tests)?
+}
+
+/// Stops before moving a project that keeps its own copies of Blood's packages.
 ///
 /// Only the project's script knows how it makes them, and other people's scripts are never run.
-priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade
+    needs { std.sys.Process } fails { std.sys.IoError } {
     let tags = releases()?
     let old = marks(tags, from)?
     let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
@@ -237,7 +241,7 @@ priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade 
     }
 }
 
-/// Everything that edits the project.
+/// Everything that moves the project and repairs it.
 priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let had_pin = pinned(dir)?.is_some()
@@ -264,8 +268,9 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     let repairs: Vec<Repair> = []
     let offers: Vec<Offer> = []
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers)? }
+    let rules = if left.is_empty() { "" } else { release_rules(to)? }
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), if left.is_empty() { [] } else { Note.parse_all(release_rules(to)?) }), repairs, rewritten,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules)), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
     }
     if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
@@ -275,11 +280,12 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         result.pins = stale_pins(version_lines(dir, old)?, from, old)
         if result.pins.any({ p => is_setting(p.file) }) {
             result.release = target(tags, to)?
-            result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff` and commit them."
+            result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff`, then commit them."
         }
     }
+    let moves = if result.pins.any({ p => is_setting(p.file) }) { " Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again." } else { "" }
     // Only the run that moves the project knows these, so an agent that has more to do first must not lose them.
-    let keep = if result.pins.any({ p => is_setting(p.file) }) { " Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again." } else { "" }
+    let keep = if from == to { "" } else { moves }
     if result.problems.len() > 0 {
         result.status = "needs_edits"
         result.next = "Fix each entry in `problems` using its `advice`, then $again. The compiler can uncover more problems once these are gone, so repeat until the status is `passes`.$keep"
@@ -308,22 +314,6 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     result
 }
 
-/// The project's own code, as Git tracks it. Manifests are left out.
-priv fn sources(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.command("git")
-    cmd.args = ["-c", "core.quotepath=off", "ls-files", "--", "*.blood", ":(exclude)*package.blood", ":(exclude)*workspace.blood"]
-    cmd.cwd = dir.clone()
-    let answer = std.sys.Process.run_status(cmd)?
-    let found: Vec<(str, str)> = []
-    if !(answer.status is .Code(0)) { return found }
-    for file in answer.stdout.lines() {
-        // A deleted file is still listed, and this count is not worth stopping for.
-        let text = std.sys.Fs.read_text(std.path.join(dir, file)) catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
-        found.push((file.clone(), text))
-    }
-    found
-}
-
 /// How many lines of `now` were not in `before`, wherever they moved to.
 pub fn new_lines(before: str, now: str) -> u64 {
     if before == now { return 0 }
@@ -344,12 +334,8 @@ pub fn needs_clang(output: str) -> bool { output.contains("Blood requires Clang"
 
 /// An upgrade edits files in place, so the way back is Git.
 priv fn require_clean(dir: str) needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
-    let cmd = std.sys.command("git")
-    cmd.args = ["status", "--porcelain", "--untracked-files=all"]
-    cmd.cwd = dir.clone()
-    let answer = std.sys.Process.run_status(cmd)?
-    if !(answer.status is .Code(0)) { fail Refusal { why: "$dir is not in a Git repository, so an upgrade could not be undone. Commit it to Git, or pass --allow-dirty." } }
-    if has_unsaved_work(answer.stdout) { fail Refusal { why: "There are uncommitted changes. Commit or stash them so the upgrade can be undone, or pass --allow-dirty." } }
+    let .Some(status) = git(dir, ["status", "--porcelain", "--untracked-files=all"])? else { fail Refusal { why: "$dir is not in a Git repository, so an upgrade could not be undone. Commit it to Git, or pass --allow-dirty." } }
+    if has_unsaved_work(status) { fail Refusal { why: "There are uncommitted changes. Commit or stash them so the upgrade can be undone, or pass --allow-dirty." } }
 }
 
 /// Whether `git status --porcelain` lists anything an upgrade could overwrite for good. A new file that

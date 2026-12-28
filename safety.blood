@@ -1,0 +1,77 @@
+namespace bloodbump
+
+/// How much of a project had changed when an upgrade stopped, which decides how to undo it.
+@derive(Copy, Eq, Show)
+pub enum Trace {
+    Nothing
+    /// Git can undo all of it.
+    Edited
+    /// The project had uncommitted changes before the upgrade, and Git can't tell the two apart.
+    Mixed
+    /// Something changed and there is no Git to undo it with.
+    NoGit
+}
+
+/// What to say about the files after an upgrade stopped.
+pub fn Trace.text(t: Trace) -> str {
+    match t {
+        .Nothing => "Nothing was changed."
+        .Edited => "Some files were changed: look at `git status`. Undo that with `git restore .` before you run this again."
+        .Mixed => "Some files were changed, and they also hold changes you had not committed. Don't use `git restore .`, which would undo both. Look at `git diff`."
+        .NoGit => "Some files were changed, and without Git they can't be undone. Compare them with your own copy."
+    }
+}
+
+/// A project's files as they were before an upgrade touched them.
+struct Snapshot { files: Vec<(str, str)>, state: Trace }
+
+priv fn snapshot(dir: str) -> Snapshot needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let status = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "."])?
+    let state: Trace = if status is .Some(text) { if has_unsaved_work(text) { .Mixed } else { .Edited } } else { .NoGit }
+    Snapshot { files: project_files(dir)?, state }
+}
+
+/// What to say if the upgrade stops now.
+fn Snapshot.trace(s: Snapshot, dir: str) -> Trace needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if project_files(dir)? == s.files { .Nothing } else { s.state }
+}
+
+/// What a Git command prints, or none when it fails, as it does outside a repository.
+priv fn git(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "core.quotepath=off"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    let answer = std.sys.Process.run_status(cmd)?
+    if answer.status is .Code(0) { .Some(answer.stdout) } else { .None }
+}
+
+/// Every Blood file, manifest and lock file of the project with its text.
+///
+/// Files that Git ignores are left out.
+priv fn project_files(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let listed = git(dir, ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.blood", "*package.lock"])? ?? files_without_git(dir)?
+    let found: Vec<(str, str)> = []
+    for file in listed.lines() {
+        if file.starts_with(".blood/") || file.contains("/.blood/") { continue }
+        // A deleted file is still listed, and a file that isn't text is reported by the compiler.
+        let text = std.sys.Fs.read_text(std.path.join(dir, file)) catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        found.push((file.clone(), text))
+    }
+    found
+}
+
+priv fn files_without_git(dir: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("find")
+    cmd.args = [".", "-type", "f", "-not", "-path", "*/.*", "(", "-name", "*.blood", "-o", "-name", "package.lock", ")"]
+    cmd.cwd = dir.clone()
+    let files = [f[2..].clone() for f in std.sys.Process.run_status(cmd)?.stdout.lines() if f.starts_with("./")]
+    std.text.join(files, "\n")
+}
+
+/// The project's own code. Manifests and lock files are left out.
+priv fn sources(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    [(f.0.clone(), f.1.clone()) for f in project_files(dir)? if f.0.ends_with(".blood") && !is_manifest(f.0)]
+}
+
+pub fn is_manifest(file: str) -> bool { base_name(file) == "package.blood" || base_name(file) == "workspace.blood" }

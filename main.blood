@@ -143,9 +143,9 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Proc
         if to.is_empty() { to = latest()? }
         upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty })?
     } catch {
-        Refusal { why, changed } => Upgrade.stopped(Refusal { why, changed }, from, to)
-        std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: "$path: ${kind.message()}.", changed: true }, from, to)
-        std.Malformed => Upgrade.stopped(Refusal { why: "A project file is not UTF-8 text.", changed: true }, from, to)
+        Refusal { why, trace } => Upgrade.stopped(Refusal { why, trace }, from, to)
+        std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: "$path: ${kind.message()}." }, from, to)
+        std.Malformed => Upgrade.stopped(Refusal { why: "A project file is not UTF-8 text." }, from, to)
     }
     let text = if opts.json { std.json.encode(result) } else { result.text() }
     std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError => return 2 }
