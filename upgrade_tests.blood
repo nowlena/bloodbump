@@ -83,3 +83,8 @@ test "a stopped upgrade says whether files changed" {
 priv fn complaint(code: str, file: str, line: u64) -> Complaint {
     Complaint { fault: Fault { code: code.clone(), message: "m", owner: "", file: file.clone(), line }, text: "" }
 }
+
+test "a project without tests is not told that its tests fail" {
+    assert has_no_tests("query-v2 test scope=workspace\nrefused : no matching tests\nlisted=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1")
+    assert !has_no_tests("listed=0 picked=3 executed=3 passed=2 failed=1 skipped=0 refused=0")
+}

@@ -99,7 +99,7 @@ struct Status { name: str, code: str, meaning: str }
 
 priv fn statuses() -> Vec<Status> {
     [
-        Status { name: "passes", code: "0", meaning: "The code compiles on the new version, and its tests pass unless you skipped them." },
+        Status { name: "passes", code: "0", meaning: "The code compiles on the new version, and its tests pass, unless it has none or you skipped them." },
         Status { name: "needs_edits", code: "1", meaning: "The project is on the new version. `problems` lists what is left, with advice for each." },
         Status { name: "needs_packages", code: "1", meaning: "The project copies Blood's own packages and must copy the new ones first. Nothing was changed." },
         Status { name: "tests_failed", code: "1", meaning: "The code compiles, but tests fail. `test_output` has the end of the output." },

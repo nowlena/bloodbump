@@ -29,7 +29,7 @@ pub struct Upgrade {
     pub next: str
     pub problems: Vec<Problem> = []
     pub repairs: Vec<Repair> = []
-    /// `passed`, `failed` or `not_run`.
+    /// `passed`, `failed`, `not_run`, or `none` when the project has no tests.
     pub tests: str = "not_run"
     /// The end of the test output when tests failed.
     pub test_output: str = ""
@@ -270,6 +270,10 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     std.sys.Stdio.eprintln("testing on $to")
     let tested = std.sys.Process.run_status(blood(dir, to, ["test"]))?
     if tested.status is .Code(0) { result.tests = "passed"; return result }
+    if has_no_tests("${tested.stdout}\n${tested.stderr}") {
+        result.tests = "none"
+        return result
+    }
     if needs_clang("${tested.stdout}\n${tested.stderr}") {
         result.status = "tests_not_run"
         result.next = "The code passes `blood check` on $to, but its tests could not run because Clang is missing or too old. This is a problem with the machine, not the code. Install Clang 16 or newer, such as with `sudo apt install clang lld`, then $again."
@@ -547,6 +551,9 @@ priv fn tail(text: str, count: u64) -> str {
     let start = if kept.len() > count { kept.len() - count } else { 0 }
     std.text.join(kept.slice(start, kept.len()), "\n")
 }
+
+/// Whether `blood test` stopped because there was nothing to run. It exits with an error then.
+pub fn has_no_tests(output: str) -> bool { output.contains("no matching tests") && output.contains("picked=0") }
 
 /// The result as text for a person.
 pub fn Upgrade.text(u: Upgrade) -> str {
