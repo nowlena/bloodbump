@@ -96,6 +96,9 @@ project is current, 1 when a newer version exists and 2 when it can't tell.
 
 ## What an upgrade does
 
+It goes straight from the project's version to the newest one, however many releases are between. One run
+covers what all of them changed.
+
 1. Finds the version the project works on: `--from`, then `toolchain` in its manifest, then the version its
    scripts and CI files name. Step 3 checks that it is right.
 2. Stops if there are uncommitted changes to tracked files, or new `.blood` files. `--allow-dirty` skips this.

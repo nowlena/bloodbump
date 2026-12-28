@@ -114,7 +114,7 @@ priv fn steps() -> Vec<str> {
     [
         "Install it if `bloodbump --version` doesn't work: `$INSTALL`. It goes in `~/.local/bin`.",
         "Commit or stash your changes. The upgrade edits files in place, and Git is the way back.",
-        "Run `bloodbump upgrade --json` in the project's top folder. This also runs the project's tests. Add `--no-test` to skip them.",
+        "Run `bloodbump upgrade --json` in the project's top folder. It goes straight to the newest version, however old the project is, so don't step through the releases between. This also runs the project's tests. Add `--no-test` to skip them.",
         "Read `status`, then do what `next` says.",
         "If `status` is `needs_edits`, fix each entry in `problems` using its `advice`, then run the command in `next` again. One fix can uncover another problem, so repeat until `status` is `passes`.",
         "If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the new commit and checksums. Leave changelogs and other history alone.",
