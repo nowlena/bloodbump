@@ -41,6 +41,7 @@ bloodbump upgrade --to 0.0.25 --json > result.json || code=$?
 cat result.json
 [ "$code" -eq 0 ]
 grep -q '"status":"passes"' result.json
+grep -q '"tests_before":"passed"' result.json
 grep -q '"kind":"clone"' result.json
 grep -q '"tests":"passed"' result.json
 grep -q '\.\.s\.clone()' screens.blood

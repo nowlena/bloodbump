@@ -147,6 +147,13 @@ test "a program that lost its root gets the same advice however Blood words it" 
     assert !advice(elsewhere).contains("new package")
 }
 
+test "tests that fail are blamed on the upgrade only when they passed before it" {
+    assert blame("passed", "0.0.25", "0.0.26").contains("moving to 0.0.26 changed what the code does")
+    assert blame("failed", "0.0.25", "0.0.26").contains("They also failed on 0.0.25")
+    assert blame("not_run", "0.0.25", "0.0.26").contains("Check whether they passed")
+    assert blame("not_run", "0.0.26", "0.0.26").contains("`tests_before`")
+}
+
 test "a person sees which lines copy" {
     let u = Upgrade {
         status: "passes", from: "0.0.25", to: "0.0.26", next: "",

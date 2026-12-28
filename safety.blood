@@ -89,6 +89,12 @@ priv fn sources(dir: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process
 
 pub fn is_manifest(file: str) -> bool { base_name(file) == "package.blood" || base_name(file) == "workspace.blood" }
 
+/// Files that Git lists as changed or new.
+priv fn changed_files(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let status = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "."])? ?? ""
+    [line[3..].clone() for line in status.lines() if line.len() > 3]
+}
+
 /// The workspace that `dir` is a member of, when there is one above it in the same repository.
 ///
 /// Blood checks and moves a workspace as a whole, whichever member it is started from.

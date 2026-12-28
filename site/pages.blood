@@ -104,7 +104,7 @@ priv fn statuses() -> Vec<Status> {
         Status { name: "needs_edits", code: "1", meaning: "The project is on the new version. `problems` lists what is left, with advice for each." },
         Status { name: "needs_packages", code: "1", meaning: "The project copies Blood's own packages and must copy the new ones first. Nothing was changed." },
         Status { name: "tests_failed", code: "1", meaning: "The code compiles, but tests fail. `test_output` has the end of the output." },
-        Status { name: "tests_not_run", code: "1", meaning: "The code compiles, but the tests need Clang 16 or newer, which this machine doesn't have." },
+        Status { name: "tests_not_run", code: "1", meaning: "The code compiles, but the tests need Clang 16 or newer, which this machine doesn't have, or ran for over 20 minutes." },
         Status { name: "failed_before", code: "1", meaning: "The project already failed on its old version. Nothing was changed." },
         Status { name: "refused", code: "2", meaning: "It stopped early. `next` says why, whether files were changed, and how to undo that." },
     ]
@@ -149,7 +149,7 @@ pub fn rich(text: str, mut v: web.View<web.NoMsg>) {
     }
 }
 
-const RESULT: str = "{\n  \"status\": \"needs_edits\",\n  \"from\": \"0.0.24\",\n  \"to\": \"0.0.25\",\n  \"next\": \"Fix each entry in `problems` using its `advice` ...\",\n  \"problems\": [{\n    \"code\": \"non_exhaustive_match\",\n    \"file\": \"src/errors.blood\",\n    \"line\": 64,\n    \"message\": \"no arm matches `NotPermitted`; add ...\",\n    \"advice\": \"The new version added cases to this enum. ...\"\n  }],\n  \"repairs\": [{\n    \"file\": \"src/screen.blood\",\n    \"line\": 186,\n    \"kind\": \"clone\",\n    \"before\": \"...\",\n    \"after\": \"...\"\n  }],\n  \"rewritten\": 11,\n  \"pins\": [{\n    \"file\": \".github/workflows/ci.yml\",\n    \"line\": 17,\n    \"text\": \"BLOOD_VERSION: 0.0.24\"\n  }]\n}"
+const RESULT: str = "{\n  \"status\": \"needs_edits\",\n  \"from\": \"0.0.24\",\n  \"to\": \"0.0.25\",\n  \"next\": \"Fix each entry in `problems` using its `advice` ...\",\n  \"problems\": [{\n    \"code\": \"non_exhaustive_match\",\n    \"file\": \"src/errors.blood\",\n    \"line\": 64,\n    \"message\": \"no arm matches `NotPermitted`; add ...\",\n    \"advice\": \"The new version added cases to this enum. ...\"\n  }],\n  \"repairs\": [{\n    \"file\": \"src/screen.blood\",\n    \"line\": 186,\n    \"kind\": \"clone\",\n    \"before\": \"...\",\n    \"after\": \"...\"\n  }],\n  \"tests_before\": \"passed\",\n  \"rewritten\": 11,\n  \"pins\": [{\n    \"file\": \".github/workflows/ci.yml\",\n    \"line\": 17,\n    \"text\": \"BLOOD_VERSION: 0.0.24\"\n  }]\n}"
 
 pub fn agents_page(files: Files) -> web.Document {
     let about = About {

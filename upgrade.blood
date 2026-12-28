@@ -40,6 +40,8 @@ pub struct Upgrade {
     pub rewritten: u64 = 0
     /// `passed`, `failed`, `not_run`, or `none` when the project has no tests.
     pub tests: str = "not_run"
+    /// The same for the old version, before anything was changed.
+    pub tests_before: str = "not_run"
     /// The end of the test output when tests failed.
     pub test_output: str = ""
     /// Path to Blood's own release notes for the new version, on this machine.
@@ -207,12 +209,19 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
     }
 }
 
+/// What is known about a project before it moves.
+struct Before {
+    tested: Tested = Tested { state: "not_run", output: "" }
+    /// Files that running the tests changed.
+    strays: Vec<str> = []
+}
+
 priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     if from == to {
         install(to)?
         fetch(dir, to)?
-        return finish(dir, from, to, run_tests)?
+        return finish(dir, from, to, run_tests, Before {})?
     }
     install(from)?
     install(to)?
@@ -225,15 +234,21 @@ priv fn move_project(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
             next: "The project does not pass `blood check` on $from, so the upgrade was not started and nothing was changed. Fix these problems first, then run this again.",
         }
     }
+    let start = Before {}
+    // Only now can anything be learned from the old version.
+    if run_tests {
+        std.sys.Stdio.eprintln("testing on $from")
+        start.tested = try_tests(dir, from, mut start.strays)?
+    }
     let copies = compare_copies(dir, copied_packages(dir)?, to)?
-    if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies)? }
-    finish(dir, from, to, run_tests)?
+    if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies, start)? }
+    finish(dir, from, to, run_tests, start)?
 }
 
 /// Stops before moving a project that keeps its own copies of Blood's packages.
 ///
 /// Only the project's script knows how it makes them, and other people's scripts are never run.
-priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade
+priv fn needs_packages(dir: str, from: str, to: str, copies: Copies, start: Before) -> Upgrade
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let tags = releases()?
     let old = marks(tags, from)?
@@ -242,7 +257,7 @@ priv fn needs_packages(dir: str, from: str, to: str, copies: Copies) -> Upgrade
     let others = other_projects(dir, mut pins)?
     Upgrade {
         status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
-        pins, release: target(tags, to)?,
+        pins, release: target(tags, to)?, tests_before: start.tested.public_state(),
         next: "Nothing was changed. This project copies Blood's own packages, such as ${copies.folders[0]}, from the $from release. Move each place in `pins` that chooses the version to $to, using `release` for commits and checksums.$adding Run the project's script that makes the copies, then run `bloodbump upgrade --from $to --to $to`.${about_others(others, from)}",
     }
 }
@@ -261,12 +276,13 @@ pub fn about_others(folders: Vec<str>, from: str) -> str {
 }
 
 /// Everything that moves the project and repairs it.
-priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
+priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let had_pin = pinned(dir)?.is_some()
     // A project that pins its version elsewhere keeps doing so, so a second run must name the version.
     let again = if had_pin { "run the same command again" } else { "run `bloodbump upgrade --from $to --to $to`" }
     let rewritten: u64 = 0
+    let Before { tested: earlier, strays } = start
     if from != to {
         std.sys.Stdio.eprintln("moving to $to")
         run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update") catch {
@@ -291,6 +307,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
     let result = Upgrade {
         status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules)), repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
+        tests_before: earlier.public_state(),
     }
     if from == to && result.repairs.is_empty() { result.next = "Nothing is left to fix. If you made changes, review them with `git diff`, then commit them." }
     let others = ""
@@ -301,7 +318,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         others = about_others(other_projects(dir, mut result.pins)?, from)
         if result.pins.any({ p => is_setting(p.file) }) {
             result.release = target(tags, to)?
-            result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then review the changes with `git diff`, then commit them."
+            result.next = "Move each place in `pins` that chooses the Blood version to $to, using `release` for commits and checksums. Leave history alone. Then ${lowered(result.next)}"
         }
     }
     let moves = if result.pins.any({ p => is_setting(p.file) }) { " Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again." } else { "" }
@@ -313,27 +330,70 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool) -> Upgrade
         return result
     }
     if !run_tests {
-        result.next = "`blood check` passes. Tests were skipped, so run `blood test`, then review the changes with `git diff`.$others"
+        result.next = "`blood check` passes. Tests were skipped, so run `blood test`. Then ${lowered(result.next)}$others"
         return result
     }
     std.sys.Stdio.eprintln("testing on $to")
-    let tested = std.sys.Process.run_status(blood(dir, to, ["test"]))?
-    if tested.status is .Code(0) { result.tests = "passed"; result.next.push(others); return result }
-    if has_no_tests("${tested.stdout}\n${tested.stderr}") {
-        result.tests = "none"
-        result.next.push(others)
-        return result
-    }
-    if needs_clang("${tested.stdout}\n${tested.stderr}") {
+    let tested = try_tests(dir, to, mut strays)?
+    result.tests = tested.public_state()
+    if tested.state == "no_clang" {
         result.status = "tests_not_run"
         result.next = "The code passes `blood check` on $to, but its tests could not run because Clang is missing or too old. This is a problem with the machine, not the code. Install Clang 16 or newer, such as with `sudo apt install clang lld`, then $again.$keep"
-        return result
     }
-    result.status = "tests_failed"
-    result.tests = "failed"
-    result.test_output = tail("${tested.stdout}\n${tested.stderr}", 60)
-    result.next = "The code compiles but its tests fail. Check whether they passed on $from. If they did, fix the change in behavior, starting with the files in `repairs`, then $again.$keep"
+    else if tested.state == "too_slow" {
+        result.status = "tests_not_run"
+        result.next = "The code passes `blood check` on $to, but its tests took longer than ${TEST_LIMIT / MINUTE} minutes and were stopped. Run `blood test` yourself. If they pass, review the changes with `git diff`, then commit them.$keep"
+    }
+    else if tested.state == "failed" {
+        result.status = "tests_failed"
+        result.test_output = tail(tested.output, 60)
+        result.next = "The code compiles but its tests fail. ${blame(earlier.state, from, to)} Then $again.$keep"
+    }
+    else { result.next.push(others) }
+    if strays.len() > 0 { result.next.push(" Running the tests also changed ${shortened(["`$f`" for f in strays], 6)}. Leave that out of the commit unless you want it.") }
     result
+}
+
+/// Where to look when tests fail on the new version, going by how they went on the old one.
+pub fn blame(earlier: str, from: str, to: str) -> str {
+    let look = "start with the files in `repairs`"
+    if earlier == "passed" { return "They passed on $from, so moving to $to changed what the code does. To find where, $look." }
+    if earlier == "failed" { return "They also failed on $from, before anything was changed. Compare the two: `BLOOD_TOOLCHAIN=$from blood test` on the last commit shows the old failures. Fix what is new, or fix the old failures on $from first." }
+    if from == to { return "If they passed before the upgrade, which `tests_before` in its first run says, the new version changed what the code does. To find where, start with the `repairs` of that run." }
+    "Check whether they passed on $from. If they did, $look."
+}
+
+/// How `blood test` went: `passed`, `failed`, `none`, `no_clang` when it could not start, or `too_slow`.
+struct Tested { state: str, output: str }
+
+/// The state as `tests` in the result shows it.
+priv fn Tested.public_state(t: Tested) -> str { if t.state == "no_clang" || t.state == "too_slow" { "not_run" } else { t.state.clone() } }
+
+/// How long the project's tests may run.
+const TEST_LIMIT: u64 = 20 * MINUTE
+
+/// Runs the tests, and adds the files they changed to `strays`.
+priv fn try_tests(dir: str, version: str, mut strays: Vec<str>) -> Tested needs { std.sys.Process } fails { std.sys.IoError } {
+    let seen = changed_files(dir)?
+    let cmd = blood(dir, version, ["test"])
+    cmd.timeout_ns = TEST_LIMIT
+    let answer = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { path, kind } => {
+            if kind == .TimedOut { return Tested { state: "too_slow", output: "" } }
+            fail std.sys.IoError { path, kind }
+        }
+    }
+    for f in changed_files(dir)? { if !seen.contains(f) && !strays.contains(f) { strays.push(f.clone()) } }
+    let output = "${answer.stdout}\n${answer.stderr}"
+    let state = if answer.status is .Code(0) { "passed" } else if has_no_tests(output) { "none" } else if needs_clang(output) { "no_clang" } else { "failed" }
+    Tested { state, output }
+}
+
+/// `sentence` with a small first letter, to follow other words.
+priv fn lowered(sentence: str) -> str {
+    if sentence.is_empty() { return "" }
+    let first = std.text.ascii_lower_str(sentence[..1].clone())
+    "$first${sentence[1..]}"
 }
 
 /// How many lines of `now` were not in `before`, wherever they moved to.
@@ -734,6 +794,8 @@ pub fn for_person(next: str) -> str {
         ("using `release`", "using the commit and checksums above"),
         ("the folders in `packages`", "the new packages above"),
         ("the files in `repairs`", "the lines fixed above"),
+        ("start with the `repairs` of that run", "start with the lines that run fixed"),
+        ("which `tests_before` in its first run says", "which its first run says"),
         ("named in `message`", "named above"),
         ("the replacement in `message`", "the replacement named above"),
         ("Read `detail`", "Read the text above"),
