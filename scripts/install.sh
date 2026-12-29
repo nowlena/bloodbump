@@ -42,6 +42,7 @@ main() {
         *":$dir:"*) ;;
         *) echo "Add it to your PATH: export PATH=\"$dir:\$PATH\"" ;;
     esac
+    echo "Then run this in a Blood project's top folder: bloodbump upgrade"
 }
 
 get() {
