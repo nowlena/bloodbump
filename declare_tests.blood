@@ -104,3 +104,13 @@ test "permissions that a package may no longer have are taken away" {
     let (same, none) = tightened(manifest, "pkg: something else")
     assert same == manifest && none.is_empty()
 }
+
+test "a grant that is only in a comment approves nothing" {
+    let off = "Package {\n    name: \"app\"\n    grants: [\n        // Grant { via: [\"tui\", \"terminal\"], caps: [.Env], allow_ffi: true },\n    ]\n}\n"
+    assert without_grant(off, "terminal").is_none()
+    // One that counts is still found beside it.
+    let both = off.replace("    ]\n", "        Grant { via: [\"tui\", \"terminal\"], caps: [.Env] },\n    ]\n")
+    let .Some((given, rest)) = without_grant(both, "terminal") else { assert false; return }
+    assert given == "caps: [.Env]"
+    assert rest == off
+}

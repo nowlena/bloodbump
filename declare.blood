@@ -149,19 +149,16 @@ pub fn cycle_in(output: str) -> Option<str> {
 /// Blood wants these on the package's own `Dep` once it is declared. Moving them approves nothing new.
 pub fn without_grant(manifest: str, name: str) -> Option<(str, str)> {
     let found: Option<(str, str)> = .None
-    let from: u64 = 0
-    loop {
-        let at = std.text.find_from(manifest, "Grant {", from) catch { std.NotFound => break }
-        let end = std.text.find_from(manifest, "}", at) catch { std.NotFound => break }
-        from = end + 1
-        let grant = manifest[at..from].clone()
+    // Only real entries count: one in a comment is a permission that somebody took away.
+    for (at, end) in entries_of(manifest, "Grant {") {
+        let grant = manifest[at..end].clone()
         let close = std.text.find_from(grant, "]", 0) catch { std.NotFound => continue }
         if !grant[..close].clone().trim_end().ends_with("\"$name\"") || !grant[..close].clone().contains("via: [") { continue }
         // Two grants can differ, and choosing between them is a person's call.
         if found.is_some() { return .None }
         let given = grant[close + 1..grant.len() - 1].clone().trim()
         let words = if given.starts_with(",") { given[1..].clone().trim() } else { given.clone() }
-        found = .Some((words.clone(), without_entry(manifest, at, from)))
+        found = .Some((words.clone(), without_entry(manifest, at, end)))
     }
     found
 }
