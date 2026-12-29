@@ -1,0 +1,31 @@
+namespace bloodbump
+
+priv fn rewritten(text: str) -> str {
+    let out = text.clone()
+    for r in replaced_types() { out = r.apply(out) }
+    out
+}
+
+test "a replaced type is written as the new one, wherever it is named" {
+    assert rewritten("let w = std.bytes.Writer.with_capacity(5)") == "let w = Vec.with_capacity<u8>(5)"
+    assert rewritten("fn put(mut out: std.bytes.Writer, x: u64) { out = std.bytes.Writer.new() }") == "fn put(mut out: Vec<u8>, x: u64) { out = Vec.new<u8>() }"
+    assert rewritten("let b: arrow.UInt16Builder = arrow.UInt16Builder.new()") == "let b: arrow.PrimitiveBuilder<u16> = arrow.PrimitiveBuilder.new<u16>()"
+    assert rewritten("arrow.Float64Builder.with_capacity(2)") == "arrow.PrimitiveBuilder.with_capacity<f64>(2)"
+}
+
+test "a call through the old type's name is left for a person" {
+    let call = "std.bytes.Writer.push_u8(mut w, 1u8)"
+    assert rewritten(call) == call
+    assert rewritten("std.bytes.WriterPool arrow.StringBuilder") == "std.bytes.WriterPool arrow.StringBuilder"
+}
+
+test "a method with a new name is changed where the compiler points" {
+    let f = Fault { code: "dot_call", message: "no method `.push_u8` on `std.Vec<u8>`", owner: "", file: "a.blood", line: 1 }
+    assert renamed_method(f) is .Some(r) && r.apply_at("a.push_u8(b.push_u8(1))", "a.push_u8(b.push_u8(1))", 1, 11) == "a.push_u8(b.push(1))"
+    let drop = Fault { message: "no method `.into_vec` on `std.Vec<u8>`", ..f.clone() }
+    assert renamed_method(drop) is .Some(r) && r.apply_at("write(w.into_vec())", "write(w.into_vec())", 1, 7) == "write(w)"
+    assert renamed_method(Fault { message: "push_u8", ..f.clone() }) is .Some(r) && r.to == ".push("
+    for other in ["no method `.put_u8` on `std.Vec<u8>`", "no method `.push_u8` on `my.Writer`", "no method `.push_u8x` on `std.Vec<u8>`"] {
+        assert renamed_method(Fault { message: other.clone(), ..f.clone() }).is_none()
+    }
+}

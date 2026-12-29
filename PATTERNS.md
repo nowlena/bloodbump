@@ -22,6 +22,7 @@ longer has a package it lists, or the compiler's code.
 | `cannot_mutate_immutable_borrow` in generic code | [Change a generic value](#change-a-generic-value) |
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
 | `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
+| `unbound_name` for `std.bytes.Writer` or `arrow.Int64Builder` and the like | [Build bytes with `Vec<u8>`](#build-bytes-with-vecu8) |
 | `unbound_name` for `http.FetchRequest`, `http.Pool` and the like | [Send a request with the new HTTP client](#send-a-request-with-the-new-http-client) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
@@ -654,6 +655,91 @@ pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
 - **Time limits:** `timeout_ms` is `total_ms` now. Set the other three too. Otherwise their defaults of 10 to 30
   seconds can end a long request early.
 - **`allow_http` and `allow_private_ips`:** these moved to `http.ClientFetchConfig`, which holds for every request.
+
+## Build bytes with `Vec<u8>`
+
+0.0.26 removed `std.bytes.Writer`. `Vec<u8>` does the same, and three methods have other names there.
+
+```blood 0.0.25=pass 0.0.26=unbound_name before=writer
+namespace packets
+
+pub fn packet(tag: u8, body: [u8]) -> Vec<u8> {
+    let w = std.bytes.Writer.with_capacity(body.len() + 5)
+    w.push_u8(tag)
+    w.push_u32_be(0)
+    w.push_bytes(body)
+    w.resize(8, 0)
+    w.into_vec()
+}
+
+test "a packet is filled up to 8 bytes" { assert packet(7, [1u8, 2u8]) == [7u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 0u8] }
+```
+
+**Best:** use the new names. Nothing else changes. Bloodbump does this for you.
+
+```blood 0.0.25=pass 0.0.26=pass after=writer
+namespace packets
+
+pub fn packet(tag: u8, body: [u8]) -> Vec<u8> {
+    let w = Vec.with_capacity<u8>(body.len() + 5)
+    w.push(tag)
+    w.push_u32_be(0)
+    w.push_bytes(body)
+    w.resize_u8(8, 0)
+    w
+}
+
+test "a packet is filled up to 8 bytes" { assert packet(7, [1u8, 2u8]) == [7u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 0u8] }
+```
+
+Two methods need their arguments written in another way, which Bloodbump leaves to you. This is
+`w.put_u8(0, 9)` and then `w.put_bytes(1, xs)`:
+
+```blood 0.0.26=pass
+namespace packets
+
+pub fn patch(mut w: Vec<u8>, xs: [u8]) {
+    w[0] = 9
+    w.copy_from_slice(1, xs, 0, xs.len())
+}
+
+test "bytes are written over the old ones" {
+    let w: Vec<u8> = [1, 2, 3, 4]
+    patch(mut w, [5u8, 6u8])
+    assert w == [9u8, 5u8, 6u8, 4u8]
+}
+```
+
+The builders of `arrow` changed in the same way: `arrow.Int64Builder` is `arrow.PrimitiveBuilder<i64>`, with the
+same methods. Bloodbump writes these for you too.
+
+```blood 0.0.25=pass 0.0.26=unbound_name before=builder
+namespace columns
+// package.blood: deps: [Dep { name: "arrow", source: .Blood }]
+
+pub fn count(xs: [i64]) -> u64 {
+    let b = arrow.Int64Builder.new()
+    b.append_slice(xs)
+    b.append_null()
+    b.len()
+}
+
+test "an empty place counts" { assert count([1i64, 2i64]) == 3 }
+```
+
+```blood 0.0.26=pass after=builder
+namespace columns
+// package.blood: deps: [Dep { name: "arrow", source: .Blood }]
+
+pub fn count(xs: [i64]) -> u64 {
+    let b = arrow.PrimitiveBuilder.new<i64>()
+    b.append_slice(xs)
+    b.append_null()
+    b.len()
+}
+
+test "an empty place counts" { assert count([1i64, 2i64]) == 3 }
+```
 
 ## A package that Blood deleted
 

@@ -1,0 +1,38 @@
+namespace bloodbump
+
+/// Types that 0.0.26 replaced with a generic one that does the same.
+///
+/// Blood has no rename for these, only a note. Listed here is what was compared by hand on both versions:
+/// other notes that name a replacement can mean something that works differently.
+pub fn replaced_types() -> Vec<Rename> {
+    let found: Vec<Rename> = []
+    replaced("std.bytes.Writer", "Vec", "u8", mut found)
+    for item in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"] {
+        let size = item[1..].clone()
+        let kind = if item.starts_with("i") { "Int" } else if item.starts_with("u") { "UInt" } else { "Float" }
+        replaced("arrow.$kind${size}Builder", "arrow.PrimitiveBuilder", item, mut found)
+    }
+    found
+}
+
+priv fn replaced(old: str, owner: str, item: str, mut found: Vec<Rename>) {
+    for call in ["new", "with_capacity"] { found.push(Rename { from: "$old.$call", to: "$owner.$call<$item>" }) }
+    found.push(Rename { from: old.clone(), to: "$owner<$item>" })
+}
+
+/// How a method of `std.bytes.Writer` is written on the `Vec<u8>` that replaced it, or none for another problem.
+///
+/// `put_u8` and `put_bytes` are left out, because their arguments must be written in another way.
+pub fn renamed_method(f: Fault) -> Option<Rename> {
+    if f.code != "dot_call" { return .None }
+    // Blood gives only the name when nothing in the program has such a method, as when nothing replaced it.
+    if f.message == "push_u8" { return .Some(Rename { from: ".push_u8(", to: ".push(" }) }
+    if !f.message.ends_with(" on `std.Vec<u8>`") { return .None }
+    let known: Vec<Rename> = [
+        Rename { from: ".push_u8(", to: ".push(" }
+        Rename { from: ".resize(", to: ".resize_u8(" }
+        Rename { from: ".into_vec()", to: "" }
+    ]
+    let .Some(at) = known.find_index({ r => f.message.starts_with("no method `${r.from.split("(")[0]}` ") }) else { return .None }
+    .Some(known[at].clone())
+}

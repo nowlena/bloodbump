@@ -731,6 +731,7 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start.clone()
     let rules = Rename.parse_all(release_rules("0.0.0", version)?)
+    rules.append_move(replaced_types())
     // Names that Blood can't find, often because the project doesn't list their package.
     let lost: Vec<str> = []
     // Fixing one place can reveal the next in the same file. Each round must change something to go on.
@@ -742,8 +743,8 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
             let old_syntax = f.code == "old_syntax"
             let known = rename_in(c, rules)
             let rule = known.filter({ r => !lost.contains(r.to) })
-            let copied = is_needless_copy(f)
-            if !old_syntax && !copied && rule.is_none() { continue }
+            let method: Option<Rename> = if is_needless_copy(f) { .Some(Rename { from: ".to_owned()", to: "" }) } else { renamed_method(f) }
+            if !old_syntax && method.is_none() && rule.is_none() { continue }
             let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
             if at == edits.len() {
                 let text = std.sys.Fs.read_text(std.path.join(dir, f.file))?
@@ -754,7 +755,7 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
                 edits[at].names.push(r.to.clone())
             }
             if old_syntax { edits[at].after = with_modern_line(edits[at].after, f.line) }
-            if copied { edits[at].after = without_copy(edits[at].before, edits[at].after, f.line, column_of(c.text, f)) }
+            if method is .Some(m) { edits[at].after = m.apply_at(edits[at].before, edits[at].after, f.line, column_of(c.text, f)) }
         }
         if !edits.any({ e => e.before != e.after }) { return left }
         try_texts(dir, [Trial { path: std.path.join(dir, e.file), before: e.before.clone(), after: e.after.clone() } for e in edits])?
@@ -899,6 +900,9 @@ pub fn advice(f: Fault) -> str {
     }
     if code == "unbound_name" {
         return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."
+    }
+    if code == "dot_call" && message.ends_with(" on `std.Vec<u8>`") && (message.contains("`.put_u8`") || message.contains("`.put_bytes`")) {
+        return "0.0.26 replaced `std.bytes.Writer` with `Vec<u8>`. Write `w.put_u8(at, x)` as `w[at] = x`, and `w.put_bytes(at, xs)` as `w.copy_from_slice(at, xs, 0, xs.len())`.${see(["Build bytes with `Vec<u8>`"])}"
     }
     if code == "call_aliases" { return "Two arguments use the same value. Compute one into a local before the call." }
     if code == "undeclared_dep" { return "Add the package named in `message` to `deps` in that package's package.blood, or to `test_deps` if only tests use it. One of Blood's own packages needs `source: .Blood`. Then run `blood pkg lock`. If that asks for permissions, understand why before you grant them.${see(["Use a package that another one brought in"])}" }

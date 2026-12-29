@@ -30,6 +30,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `upgrade.blood` | `status` and `upgrade`: steps, JSON output, advice |
 | `declare.blood` | Lists packages in `package.blood` that the code uses. Never approves a new permission |
 | `bounds.blood` | Adds the bound `std.Storable` to generic code, and to its callers |
+| `replaced.blood` | Types and methods that a release replaced with ones that do the same, compared by hand |
 | `sealed.blood` | Reads another package's private field through its function |
 | `root.blood` | Names a refused program in a `package.blood` at the top, so its package can be a program again |
 | `newer.blood` | The notice that a newer Bloodbump is out |

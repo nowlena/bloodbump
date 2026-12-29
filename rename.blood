@@ -86,7 +86,8 @@ pub fn Rename.apply(r: Rename, text: str) -> str {
         let found = std.text.find_from(code, r.from, at) catch { std.NotFound => break }
         let end = found + r.from.len()
         let starts = found == 0 || !(is_word(text.byte(found - 1)) || text.byte(found - 1) == '.')
-        let whole = starts && (end >= text.len() || !is_word(text.byte(end)))
+        // A type such as `Vec<u8>` can't be followed by the name of one of its functions.
+        let whole = starts && (end >= text.len() || !(is_word(text.byte(end)) || (r.to.ends_with(">") && text.byte(end) == '.')))
         out.push(text[at..found].clone())
         if whole { out.push(r.to) } else { out.push(r.from) }
         at = end
@@ -135,16 +136,16 @@ priv fn column_of(text: str, f: Fault) -> u64 {
     0
 }
 
-/// `now` without the first `.to_owned()` at or after `column` on line `number`.
+/// `now` with the first `r.from` at or after `column` on line `number` replaced.
 ///
 /// A line that was already changed is left for the next round, because its columns have moved.
-pub fn without_copy(before: str, now: str, number: u64, column: u64) -> str {
+pub fn Rename.apply_at(r: Rename, before: str, now: str, number: u64, column: u64) -> str {
     let (old, lines) = (before.split("\n"), now.split("\n"))
     if number == 0 || number > lines.len() || number > old.len() || lines[number - 1] != old[number - 1] { return now.clone() }
     let line = lines[number - 1].clone()
     if column == 0 || column > line.len() { return now.clone() }
-    let at = std.text.find_from(line, ".to_owned()", column - 1) catch { std.NotFound => return now.clone() }
-    lines[number - 1] = "${line[..at]}${line[at + 11..]}"
+    let at = std.text.find_from(only_code(line), r.from, column - 1) catch { std.NotFound => return now.clone() }
+    lines[number - 1] = "${line[..at]}${r.to}${line[at + r.from.len()..]}"
     std.text.join(lines, "\n")
 }
 
