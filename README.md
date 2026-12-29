@@ -21,7 +21,8 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
 
 1. Commit or stash your changes. The upgrade edits files in place, and Git is the way back.
 2. Run `bloodbump upgrade --json` in the project's top folder.
-3. Read `status`, and do what `next` says.
+3. Read `status`, and do what `next` says. If `update` isn't empty, a newer Bloodbump is out and may fix more.
+   Tell the person, and run the command it gives only if they agree.
 4. If `status` is `needs_edits`, fix every entry in `problems` using its `advice`, then run the same
    command again. Don't commit in between: once the project is on the new version, uncommitted changes
    are expected. Fixing one problem can uncover others, so repeat until `status` is `passes`.
@@ -62,6 +63,7 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
   "from": "0.0.24",
   "to": "0.0.25",
   "next": "Fix each entry in `problems` using its `advice`, then run the same command again. ...",
+  "update": "",
   "warnings": [{
     "message": "Since 0.0.26, `wyhash` gives different numbers for the same input. ...",
     "places": [{ "file": "src/cache.blood", "line": 12, "text": "std.hash.wyhash(name, 0)" }]
@@ -121,7 +123,7 @@ checksum of its downloads: scripts and settings first, then Blood code, then pro
 that moves the project, along with `release`. Other Blood projects in the repository are left out of `pins`. `next`
 names them, because each needs a run of its own.
 
-`bloodbump status --json` prints `pinned`, `latest`, `current` and `next`. It exits with 0 when the
+`bloodbump status --json` prints `pinned`, `latest`, `current`, `next` and `update`. It exits with 0 when the
 project is current, 1 when a newer version exists and 2 when it can't tell.
 
 ### When Bloodbump gets it wrong
@@ -187,6 +189,9 @@ You can stop a run at any time. If it was in the middle of trying an edit, the n
 It never commits, pushes or sends your code anywhere. It reads the newest version number from the same
 address as Blood's own updater, and the release's commit, checksums and package lists from GitHub. Blood
 downloads compilers and packages from GitHub.
+
+`status` and `upgrade` also ask GitHub which Bloodbump is the newest, and say so when yours is older. That sends
+nothing about you or the project. Bloodbump never updates itself, and carries on as usual when GitHub can't be reached.
 
 ## Install
 

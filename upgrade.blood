@@ -34,6 +34,8 @@ pub struct Upgrade {
     pub to: str
     /// What to do next, in one or two sentences.
     pub next: str
+    /// Says so when a newer Bloodbump is out, with the command that installs it. Otherwise empty.
+    pub update: str = ""
     /// Code that compiles and works differently on the new version. This comes early because long output is often
     /// cut short, and nothing else reports it.
     pub warnings: Vec<Warning> = []
@@ -59,7 +61,7 @@ pub struct Upgrade {
 
 /// Whether a project is on the newest Blood.
 @derive(std.Json, Eq, Show)
-pub struct Currency { pub pinned: str, pub latest: str, pub current: bool, pub next: str }
+pub struct Currency { pub pinned: str, pub latest: str, pub current: bool, pub next: str, pub update: str = "" }
 
 /// Why the tool stopped, and what that left behind.
 pub struct Refusal { pub why: str, pub trace: Trace = .Nothing }
@@ -874,7 +876,8 @@ pub fn has_no_tests(output: str) -> bool { output.contains("no matching tests") 
 
 /// The result as text for a person: how it went, then what was done, then what is left.
 pub fn Upgrade.text(u: Upgrade) -> str {
-    if u.status == "refused" { return "Stopped. ${for_person(u.next)}\n" }
+    let news = if u.update.is_empty() { "" } else { "\n${u.update}\n" }
+    if u.status == "refused" { return "Stopped. ${for_person(u.next)}\n$news" }
     let out = "${u.headline()}\n"
     if u.rewritten > 0 { out.push("\nUpdated by `blood rewrite`: ${counted(u.rewritten, "line")}, shown by `git diff`\n") }
     if u.repairs.len() > 0 {
@@ -911,7 +914,7 @@ pub fn Upgrade.text(u: Upgrade) -> str {
         for a in u.release.files { out.push("  ${a.sha256}  ${a.name}\n") }
     }
     if !u.test_output.is_empty() { out.push("\n${u.test_output}\n") }
-    out.push("\nNext: ${for_person(u.next)}\n")
+    out.push("\nNext: ${for_person(u.next)}\n$news")
     out
 }
 

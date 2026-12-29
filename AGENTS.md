@@ -32,6 +32,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `bounds.blood` | Adds the bound `std.Storable` to generic code, and to its callers |
 | `sealed.blood` | Reads another package's private field through its function |
 | `root.blood` | Names a refused program in a `package.blood` at the top, so its package can be a program again |
+| `newer.blood` | The notice that a newer Bloodbump is out |
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |
 | `rename.blood` | Applies Blood's own list of renames, and replaces removed syntax |
 | `meaning.blood` | Changes that compile and work differently: the `warnings`, and constants in patterns |

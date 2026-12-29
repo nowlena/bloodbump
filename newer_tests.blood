@@ -1,0 +1,23 @@
+namespace bloodbump
+
+test "the newest version is read from the address of its release page" {
+    assert released_at("https://github.com/nowlena/bloodbump/releases/tag/v0.2.0") == .Some("0.2.0")
+    assert released_at("https://github.com/nowlena/bloodbump/releases/tag/v0.2.0\n") == .Some("0.2.0")
+    // Without a release, GitHub shows the list of them.
+    for other in ["", "https://github.com/nowlena/bloodbump/releases", "https://github.com/nowlena/bloodbump/releases/tag/v0.2.0-rc1", "https://github.com/nowlena/bloodbump/releases/tag/v1;ls"] {
+        assert released_at(other).is_none()
+    }
+}
+
+test "only a newer version is news" {
+    assert is_version(own_version())
+    assert notice_for("99.0.0").contains("Bloodbump 99.0.0 is out, and this is ${own_version()}.")
+    for old in ["", own_version(), "0.0.9"] { assert notice_for(old).is_empty() }
+}
+
+test "a person sees the notice, also when the upgrade stopped early" {
+    let done = Upgrade { status: "passes", from: "0.0.25", to: "0.0.26", next: "n", update: notice_for("99.0.0") }
+    assert done.text().contains("\nBloodbump 99.0.0 is out")
+    assert Upgrade { status: "refused", ..done.clone() }.text().contains("\nBloodbump 99.0.0 is out")
+    assert !Upgrade { update: "", ..done.clone() }.text().contains("is out")
+}

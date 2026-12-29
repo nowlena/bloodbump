@@ -156,6 +156,7 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Proc
         std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: "$path: ${kind.message()}." }, from, to)
         std.Malformed => Upgrade.stopped(Refusal { why: "A project file is not UTF-8 text." }, from, to)
     }
+    result.update = update_notice()
     let text = if opts.json { std.json.encode(result) } else { result.text() }
     std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError => return 2 }
     result.exit_code()
@@ -164,7 +165,9 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Proc
 priv fn run_status(opts: StatusOptions) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     try {
         let c = currency(std.sys.Fs.resolve(opts.dir)?)?
-        let text = if opts.json { std.json.encode(c) } else { "pinned ${c.pinned}, newest ${c.latest}. ${c.next}" }
+        c.update = update_notice()
+        let news = if c.update.is_empty() { "" } else { "\n${c.update}" }
+        let text = if opts.json { std.json.encode(c) } else { "pinned ${c.pinned}, newest ${c.latest}. ${c.next}$news" }
         std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError => return 2 }
         if c.current { 0 } else { 1 }
     } catch {

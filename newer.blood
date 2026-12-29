@@ -1,0 +1,31 @@
+namespace bloodbump
+
+/// This program's own version, as `--version` prints it.
+pub fn own_version() -> str { Tool.header().version.clone() }
+
+/// GitHub sends this address on to the page of the newest release, whose own address ends in its version.
+const NEWEST: str = "https://github.com/nowlena/bloodbump/releases/latest"
+
+/// What to tell the person when a newer Bloodbump is out, or nothing.
+///
+/// Asking takes a moment and must never get in the way, so every failure counts as no news.
+pub fn update_notice() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-fsIL", "--proto", "=https", "--max-time", "5", "-o", "/dev/null", "-w", "%{url_effective}", NEWEST]
+    let answer = std.sys.Process.run_status(cmd) catch { std.sys.IoError => return "" }
+    if !(answer.status is .Code(0)) { return "" }
+    notice_for(released_at(answer.stdout) ?? "")
+}
+
+/// The version at the end of a release page's address.
+pub fn released_at(address: str) -> Option<str> {
+    let parts = address.trim().split("/releases/tag/v")
+    if parts.len() == 2 && is_version(parts[1]) { .Some(parts[1].clone()) } else { .None }
+}
+
+/// The notice when `newest` comes after this version.
+pub fn notice_for(newest: str) -> str {
+    let own = own_version()
+    if newest.is_empty() || !is_newer(newest, own) { return "" }
+    "Bloodbump $newest is out, and this is $own. The new one may fix more. To get it, run `curl -fsSL https://bloodbump.com/install.sh | sh`."
+}
