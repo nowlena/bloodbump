@@ -34,10 +34,11 @@ pub struct Upgrade {
     pub to: str
     /// What to do next, in one or two sentences.
     pub next: str
+    /// Code that compiles and works differently on the new version. This comes early because long output is often
+    /// cut short, and nothing else reports it.
+    pub warnings: Vec<Warning> = []
     pub problems: Vec<Problem> = []
     pub repairs: Vec<Repair> = []
-    /// Code that compiles and works differently on the new version. Only the run that moves the project knows.
-    pub warnings: Vec<Warning> = []
     /// Lines of code that `blood rewrite` changed before `repairs` were made.
     pub rewritten: u64 = 0
     /// `passed`, `failed`, `not_run`, or `none` when the project has no tests.

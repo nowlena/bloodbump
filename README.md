@@ -62,6 +62,10 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
   "from": "0.0.24",
   "to": "0.0.25",
   "next": "Fix each entry in `problems` using its `advice`, then run the same command again. ...",
+  "warnings": [{
+    "message": "Since 0.0.26, `wyhash` gives different numbers for the same input. ...",
+    "places": [{ "file": "src/cache.blood", "line": 12, "text": "std.hash.wyhash(name, 0)" }]
+  }],
   "problems": [{
     "code": "non_exhaustive_match",
     "file": "src/errors.blood",
@@ -76,10 +80,6 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
     "kind": "clone",
     "before": "let adjusted = Screen { scale: scale, ..s }",
     "after": "let adjusted = Screen { scale: scale, ..s.clone() }"
-  }],
-  "warnings": [{
-    "message": "Since 0.0.26, `wyhash` gives different numbers for the same input. ...",
-    "places": [{ "file": "src/cache.blood", "line": 12, "text": "std.hash.wyhash(name, 0)" }]
   }],
   "rewritten": 11,
   "tests": "not_run",
