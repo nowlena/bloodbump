@@ -189,6 +189,7 @@ footer a:not(:hover) { color: var(--bone); }
   thead { position: absolute; left: -9999px; }
   tr { display: grid; gap: 4px; padding-block: 16px; border-top: 1px solid var(--line); }
   th, td { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 16px; padding: 0; border: 0; }
+  td { overflow-wrap: anywhere; }
   tbody th { display: block; margin-bottom: 4px; }
   td::before { content: attr(data-label); color: var(--quiet); }
   /* Screen readers already read the column's name, so the visible label is silent. */
