@@ -147,6 +147,64 @@ priv fn put_back(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } 
     std.sys.Fs.remove(note)?
 }
 
+/// What the run that moved a project knew, kept for the runs after it.
+///
+/// Kept inside Git's own folder, beside the note of a trial.
+@derive(std.Json)
+pub struct Move { from: str, to: str, commit: str, warnings: Vec<Warning> }
+
+priv fn move_note(dir: str) -> Option<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let .Some(answer) = git(dir, ["rev-parse", "--git-path", "bloodbump-move.json"])? else { return .None }
+    .Some(std.path.join(dir, answer.trim()))
+}
+
+priv fn note_move(dir: str, from: str, to: str, warnings: Vec<Warning>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(note) = move_note(dir)? else { return }
+    let commit = (git(dir, ["rev-parse", "HEAD"])? ?? "").trim()
+    let known = Move { from: from.clone(), to: to.clone(), commit, warnings: [Warning { message: w.message.clone(), places: w.places.clone() } for w in warnings] }
+    std.sys.write_text(note, std.json.encode(known))?
+}
+
+/// The move that this project is in the middle of: started from the latest commit, and not undone since.
+pub fn unfinished_move(dir: str) -> Option<Move> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(note) = move_note(dir)? else { return .None }
+    if !std.sys.Fs.exists(note)? { return .None }
+    let said: Option<str> = try std.sys.Fs.read_text(note)
+    let read: Option<Move> = try std.json.decode<Move>(said ?? "")
+    let .Some(m) = read else { return .None }
+    let commit = (git(dir, ["rev-parse", "HEAD"])? ?? "").trim()
+    let status = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "."])? ?? ""
+    if m.commit != commit || !has_unsaved_work(status) { return .None }
+    .Some(m)
+}
+
+/// The version to go on with, when someone repeats the command that moved the project.
+///
+/// `pin` is what the project pins now. After `git restore .` it is the old version again, so the move is over.
+pub fn Move.goes_on(m: Move, from: str, to: str, pin: Option<str>) -> bool {
+    let same = (from.is_empty() || from == m.from || from == m.to) && (to.is_empty() || to == m.to)
+    same && (pin ?? m.to) == m.to
+}
+
+/// `places` where the project's code still has the same line, which may have moved. The rest was dealt with.
+pub fn still_there(places: Vec<Pin>, files: Vec<(str, str)>) -> Vec<Pin> {
+    let found: Vec<Pin> = []
+    for p in places {
+        let .Some(file) = files.find({ f => f.0 == p.file }) else { continue }
+        let lines = file.1.lines()
+        let best: u64 = 0
+        for i in 0..lines.len() {
+            if lines[i].trim() != p.text { continue }
+            if best == 0 || apart(i + 1, p.line) < apart(best, p.line) { best = i + 1 }
+        }
+        let now = Pin { line: best, ..p.clone() }
+        if best > 0 && !found.contains(now) { found.push(now) }
+    }
+    found
+}
+
+priv fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
 /// Files that Git lists as changed or new.
 priv fn changed_files(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
     let status = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "."])? ?? ""

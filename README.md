@@ -31,7 +31,7 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
 6. If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the commit and
    checksums. Leave changelogs and other history alone, and recreate lock files with the tool that made them.
 7. Act on every entry in `warnings`, whatever the `status`. That code compiles and can work differently on the
-   new version. Keep the list: later runs may not repeat it.
+   new version. Keep the list: later runs leave out lines that were edited since.
 8. Read the full `git diff` before committing. `repairs` lists only the edits this tool made in the latest
    run, and `rewritten` counts the lines that `blood rewrite` changed before them. Look first at repairs whose
    `kind` is `clone`: each copies data, which matters in code that runs often.
@@ -177,7 +177,8 @@ covers what all of them changed.
    permission that the new version no longer lets a package have.
 8. Runs `blood test`, which runs the project's own code. `--no-test` skips this and the tests in step 4.
 
-If the project is already on the target version, only steps 7 and 8 run. That is how you check your edits.
+If the project is already on the target version, only steps 7 and 8 run. That is how you check your edits. Until
+you commit, repeating the command that moved the project does the same, and lists `warnings` again.
 
 You can stop a run at any time. If it was in the middle of trying an edit, the next run undoes that edit first.
 

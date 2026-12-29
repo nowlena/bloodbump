@@ -264,7 +264,7 @@ priv fn needs_packages(dir: str, from: str, to: str, copies: Copies, start: Befo
     let old = marks(tags, from)?
     let adding = if copies.added.is_empty() { "" } else { " Blood $to also needs the folders in `packages`: add them to that script and to the members in workspace.blood." }
     let warnings = warnings_for(dir, from, to, start.files)?
-    let keep = if warnings.is_empty() { "" } else { " Keep `warnings` too. That code compiles and can work differently on $to, and later runs may not list it." }
+    let keep = if warnings.is_empty() { "" } else { " Keep `warnings` too. That code compiles and can work differently on $to, and the next run doesn't list it." }
     let done = if start.repairs.is_empty() { "Nothing was changed." } else { "Only the constants in `repairs` were changed, so that they keep their meaning on $to." }
     let pins = stale_pins(version_lines(dir, old)?, from, old)
     let others = other_projects(dir, mut pins)?
@@ -293,7 +293,14 @@ priv fn warnings_for(dir: str, from: str, to: str, before: Vec<(str, str)>) -> V
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let now = sources(dir)?
     let found = unclear_constants(now, to)
-    if from == to { return found }
+    if from == to {
+        let .Some(m) = unfinished_move(dir)? else { return found }
+        for w in m.warnings {
+            let places = still_there(w.places, now)
+            if !places.is_empty() && !found.any({ f => f.message == w.message }) { found.push(Warning { message: w.message.clone(), places }) }
+        }
+        return found
+    }
     for w in silent_changes(before, from, to, Note.parse_all(release_rules(from, to)?)) {
         found.push(Warning { message: w.message.clone(), places: [as_it_is_now(p, before, now) for p in w.places] })
     }
@@ -353,6 +360,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
         }
         for (file, old) in before { rewritten += new_lines(old, std.sys.Fs.read_text(std.path.join(dir, file))?) }
         if had_pin && !(pinned(dir)? is .Some(now) && now == to) { run_step(blood(dir, to, ["toolchain", "use", to.clone()]), "blood toolchain use")? }
+        note_move(dir, from, to, warnings_for(dir, from, to, files)?)?
     }
     std.sys.Stdio.eprintln("checking on $to")
     let left = check(dir, to)?
@@ -417,7 +425,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
 pub fn reminder(u: Upgrade, to: str) -> str {
     let out = ""
     if u.pins.any({ p => is_setting(p.file) }) { out.push(" Also move each place in `pins` that chooses the Blood version to $to, using `release`. Later runs don't list them again.") }
-    if u.warnings.len() > 0 { out.push(" Keep `warnings` too. That code compiles and can work differently now, and later runs may not list it.") }
+    if u.warnings.len() > 0 { out.push(" Keep `warnings` too. That code compiles and can work differently now, and later runs leave out lines that were edited since.") }
     out
 }
 

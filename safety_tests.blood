@@ -56,3 +56,23 @@ test "a project below that is not a member keeps its files to itself" {
     assert own_files(files, "") == ["a.blood", "package.blood", "lib/b.blood"]
     assert own_files(files, "members: [\"./site\"]").len() == 5
 }
+
+test "the command that moved a project can be repeated to go on" {
+    let m = Move { from: "0.0.25", to: "0.0.26", commit: "a", warnings: [] }
+    for (from, to) in [("0.0.25", "0.0.26"), ("", "0.0.26"), ("0.0.25", ""), ("", ""), ("0.0.26", "0.0.26")] {
+        assert m.goes_on(from, to, .Some("0.0.26"))
+        assert m.goes_on(from, to, .None)
+        // Its files were put back, so it has to move again.
+        assert !m.goes_on(from, to, .Some("0.0.25"))
+    }
+    assert !m.goes_on("0.0.25", "0.0.27", .Some("0.0.26"))
+    assert !m.goes_on("0.0.24", "0.0.26", .Some("0.0.26"))
+}
+
+test "a warning follows its line until someone edits it" {
+    let place = Pin { file: "a.blood", line: 2, text: "f(x)" }
+    assert still_there([place.clone()], [("a.blood", "f(x)\n\n\n  f(x)\n")]) == [Pin { line: 1, ..place.clone() }]
+    assert still_there([place.clone()], [("a.blood", "a\nb\nf(x)\n")]) == [Pin { line: 3, ..place.clone() }]
+    assert still_there([place.clone()], [("a.blood", "g(x)")]).is_empty()
+    assert still_there([place], []).is_empty()
+}

@@ -116,9 +116,9 @@ priv fn steps() -> Vec<str> {
         "Commit or stash your changes. The upgrade edits files in place, and Git is the way back.",
         "Run `bloodbump upgrade --json` in the project's top folder. It goes straight to the newest version, however old the project is, so don't step through the releases between. This also runs the project's tests. Add `--no-test` to skip them.",
         "Read `status`, then do what `next` says.",
-        "If `status` is `needs_edits`, fix each entry in `problems` using its `advice`, then run the command in `next` again. One fix can uncover another problem, so repeat until `status` is `passes`.",
+        "If `status` is `needs_edits`, fix each entry in `problems` using its `advice`, then run the same command again without committing in between. One fix can uncover another problem, so repeat until `status` is `passes`.",
         "If `pins` isn't empty, move each place in it that chooses the Blood version. `release` has the new commit and checksums. Leave changelogs and other history alone.",
-        "Act on every entry in `warnings`, whatever the `status`. That code compiles and can work differently on the new version. Keep the list, because later runs may not repeat it.",
+        "Act on every entry in `warnings`, whatever the `status`. That code compiles and can work differently on the new version. Keep the list, because later runs leave out lines that were edited since.",
         "Read the whole `git diff` before you commit, and any new file `git status` shows. Look first at `repairs` whose `kind` is `clone`: each copies data, which matters in code that runs often.",
     ]
 }
