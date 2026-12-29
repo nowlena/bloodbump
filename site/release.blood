@@ -88,17 +88,15 @@ pub fn blood_0_0_26() -> Release {
                 ],
             },
             Cause {
-                name: "A library that is also a program", projects: 6, fixed: 0,
-                why: "A package that another package depends on can no longer be a program too. Its main loses the right to use the machine, and its other code can no longer call its exported functions.",
-                fix: "Move main into a package of its own",
+                name: "A library that is also a program", projects: 6, fixed: 4,
+                why: "A package that another package depends on can be a program only when the package.blood at the project's top names it. Without that, its main loses the right to use the machine. Bloodbump adds the file when every refused main is in one package. For any other package, move its main into a small package of its own.",
+                fix: "Name the program in a package.blood at the top",
                 examples: [
-                    Example { title: "workspace.blood", before: "members: [\"lib\", \"app\"]", after: "members: [\"lib\", \"app\", \"lib_cli\"]" },
-                    Example { title: "lib_cli/package.blood, a new file", before: "", after: "Package {\n    name: \"lib_cli\"\n    entry: \"lib_cli.main\"\n    caps: [.Stdio]\n    deps: [Dep { name: \"lib\" }]\n}" },
-                    Example { title: "lib_cli/main.blood, a new file", before: "", after: "namespace lib_cli\n\npub fn main() {\n    provide { std.sys.Host } {\n        std.sys.Stdio.eprintln(lib.hello())\n    }\n}" },
+                    Example { title: "package.blood at the top, a new file", before: "", after: "Package {\n    name: \"root\"\n    entry: \"lib.main\"\n}" },
                 ],
             },
             Cause {
-                name: "mut in generic code", projects: 6, fixed: 3,
+                name: "mut in generic code", projects: 6, fixed: 4,
                 why: "A value of a generic type might be borrowed, so it can no longer be passed as mut. Requiring std.Storable says the value is owned. A type with two bounds must also name the trait it calls. Callers then need the bound too, and Bloodbump follows them for you.",
                 fix: "Add the bound std.Storable",
                 examples: [
@@ -106,8 +104,8 @@ pub fn blood_0_0_26() -> Release {
                 ],
             },
             Cause {
-                name: "Everything else", projects: 6, fixed: 0,
-                why: "Two projects call walk.Options.new, which now takes paths instead of text: use walk.Options.from_strs. The rest are one project each: arguments that overlap, a view that outlives its value, a reserved export name, and a package that needs permissions.",
+                name: "Everything else", projects: 6, fixed: 1,
+                why: "Two projects call walk.Options.new, which now takes paths instead of text: use walk.Options.from_strs. The rest are one project each: arguments that overlap, a view that outlives its value, which Bloodbump fixes with std.Storable, a reserved export name, and a package that needs permissions.",
                 fix: "Follow the compiler's message",
                 examples: [],
             },
