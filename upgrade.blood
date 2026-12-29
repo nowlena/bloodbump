@@ -834,6 +834,9 @@ pub fn advice(f: Fault) -> str {
     if code == "unsupported_pattern" {
         return "If the pattern names a constant, as in `x is .Left { LIMIT }`, write `x is .Left { LIMIT: LIMIT }`. Since 0.0.26 the short form matches any value. Otherwise follow the message."
     }
+    if code == "unbound_name" && (message.contains("http.FetchRequest") || message.contains("http.Pool")) {
+        return "The HTTP client was replaced. Build an `http.ClientRequest`, and send it with `http.execute_with_redirects`: the old call followed up to 5 redirects, and `http.Client.execute` follows none. Use that one only where the old request set `max_redirects: 0`. `timeout_ms` is `total_ms` now. Set `connect_ms`, `headers_ms` and `idle_ms` too, because their defaults are short."
+    }
     if code == "unbound_name" {
         return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."
     }

@@ -205,3 +205,9 @@ test "a run without tests asks for them before anything else" {
     assert skipped_tests("Nothing is left to fix. If you made changes, commit them.") == "${ask}If you made changes, commit them."
     assert skipped_tests("Review the changes.") == "${ask}Then review the changes."
 }
+
+test "someone who replaces the old HTTP client is told about redirects" {
+    let f = Fault { code: "unbound_name", message: "http.FetchRequest is not bound; in 0.0.24: removed; use http.ClientRequest", owner: "a.b", file: "a.blood", line: 1 }
+    assert advice(f).contains("http.execute_with_redirects")
+    assert !advice(Fault { message: "http.Other is not bound", ..f.clone() }).contains("redirects")
+}

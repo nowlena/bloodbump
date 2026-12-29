@@ -18,6 +18,7 @@ longer has a package it lists, or the compiler's code.
 | `cannot_mutate_immutable_borrow` in generic code | [Change a generic value](#change-a-generic-value) |
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
 | `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
+| `unbound_name` for `http.FetchRequest`, `http.Pool` and the like | [Send a request with the new HTTP client](#send-a-request-with-the-new-http-client) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
@@ -552,6 +553,81 @@ pub fn retry(status: u16) -> bool { otel.http.is_retryable_status(status) }
 
 Bloodbump changes the names for you when the new package needs no permission. When it does, it shows you the lines
 to approve, and changes the names once they are in.
+
+## Send a request with the new HTTP client
+
+0.0.24 removed `http.Pool` and the `http.Fetch...` types.
+
+```blood 0.0.23=pass 0.0.26=unbound_name
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+/// The page at `url`, or none when it can't be read.
+pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
+    let reply = try {
+        let roots = tls.TrustStore.system()?
+        let pool = http.Pool.new(1, 0)
+        defer http.Pool.close(move pool)
+        provide { http.DnsLookup } { pool.send(http.FetchRequest { url: url.clone(), headers: "Accept: text/html\r\n", timeout_ms: 5_000 }, roots)? }
+    } catch { _ => return .None }
+    if reply.status == 200 { .Some(reply.body) } else { .None }
+}
+```
+
+**Best:** use `http.ClientRequest`, and send it with `http.execute_with_redirects`. `http.ClientFetch` reads the
+system's certificates by itself, so `tls` is no longer needed for that. This compiles on 0.0.23 too, so you can
+make the change before you upgrade.
+
+```blood 0.0.23=pass 0.0.26=pass
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+/// The page at `url`, or none when it can't be read.
+pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
+    let reply = try {
+        let headers = http.ClientHeaders.new()
+        headers.set("Accept", "text/html")?
+        let timeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 5_000, total_ms: 5_000, idle_ms: 5_000 }
+        let request = http.ClientRequest { method: .Get, url: url.clone(), headers, timeout }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5 })? }
+    } catch { _ => return .None }
+    if reply.status == 200 { .Some(reply.body) } else { .None }
+}
+```
+
+- **Redirects:** the old call followed up to 5. `http.Client.execute` follows none and answers with the redirect
+  itself, such as a 302. Use it only where the old request set `max_redirects: 0`.
+- **Time limits:** `timeout_ms` is `total_ms` now. Set the other three too. Otherwise their defaults of 10 to 30
+  seconds can end a long request early.
+- **`allow_http` and `allow_private_ips`:** these moved to `http.ClientFetchConfig`, which holds for every request.
 
 ## A package that Blood deleted
 
