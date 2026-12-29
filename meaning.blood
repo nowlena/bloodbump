@@ -186,20 +186,29 @@ pub fn shorthands(source: str) -> Vec<Shorthand> {
             }
         }
         // A comma inside a call or a list doesn't end a field.
-        if c == '(' || c == '[' { open.push(Brace { fields: false, tested: false, named: false, first: found.len(), entry: at + 1 }) }
+        if c == '(' || c == '[' {
+            let before = word_before(text, at) ?? plain_word_before(text, at)
+            open.push(Brace { fields: false, tested: before == "is", named: before == "let", first: found.len(), entry: at + 1 })
+        }
         if c == '{' {
             let before = word_before(text, at)
             open.push(Brace { fields: before.is_some(), tested: before == .Some("is"), named: before == .Some("let"), first: found.len(), entry: at + 1 })
         }
-        if (c == ')' || c == ']') && open.len() > 0 { open.truncate(open.len() - 1) }
+        if c == ')' || c == ']' {
+            let last: Option<Brace> = try open.pop()
+            // Patterns can sit in others, as in `(.Some { LIMIT }, true) =>`, and only the outer one shows what they are.
+            if last is .Some(closed) {
+                let ahead = text[past_spaces(text, at + 1)..]
+                if closed.named || ends_pattern(ahead) || (closed.tested && goes_on(ahead)) {
+                    for i in closed.first..found.len() { found[i].sure = true }
+                }
+            }
+        }
         if c == '}' {
             let last: Option<Brace> = try open.pop()
             if last is .Some(closed) {
-                let next = at + 1
-                while next < text.len() && text.byte(next) == ' ' { next += 1 }
-                let ahead = text[next..]
-                let goes_on = ahead.starts_with("{") || ahead.starts_with("&&") || ahead.starts_with("||")
-                if closed.fields && (closed.named || ahead.starts_with("=>") || (closed.tested && goes_on)) {
+                let ahead = text[past_spaces(text, at + 1)..]
+                if closed.fields && (closed.named || ends_pattern(ahead) || (closed.tested && goes_on(ahead))) {
                     for i in closed.first..found.len() { found[i].sure = true }
                 }
                 // In `if x is .Right { LIMIT }`, the braces are what to do then.
@@ -209,6 +218,30 @@ pub fn shorthands(source: str) -> Vec<Shorthand> {
         at += 1
     }
     found
+}
+
+priv fn past_spaces(text: str, start: u64) -> u64 {
+    let at = start
+    while at < text.len() && text.byte(at) == ' ' { at += 1 }
+    at
+}
+
+/// Whether what follows can only come after the pattern of an arm: its arrow, its guard or another pattern.
+priv fn ends_pattern(ahead: [u8]) -> bool {
+    ahead.starts_with("=>") || ahead.starts_with("if ") || (ahead.starts_with("|") && !ahead.starts_with("||"))
+}
+
+/// Whether what follows comes after a condition such as `a is .Left { LIMIT }`.
+priv fn goes_on(ahead: [u8]) -> bool { ahead.starts_with("{") || ahead.starts_with("&&") || ahead.starts_with("||") }
+
+/// The word right before `at`, as `let` in `let (a, b)`. Empty for a call such as `f(a)`.
+priv fn plain_word_before(text: str, at: u64) -> str {
+    let end = at
+    while end > 0 && text.byte(end - 1) == ' ' { end -= 1 }
+    if end == at { return "" }
+    let start = end
+    while start > 0 && is_word(text.byte(start - 1)) { start -= 1 }
+    text[start..end].clone()
 }
 
 /// Whether an `if` or `while` comes before `at` on its line.
@@ -340,5 +373,5 @@ pub fn unclear_constants(files: Vec<(str, str)>, to: str) -> Vec<Warning> {
         }
     }
     if places.is_empty() { return [] }
-    [Warning { message: "Since 0.0.26, a field in a pattern that is only a name, as in `{ LIMIT }`, matches any value, even when `LIMIT` is a constant. To compare with the constant, write `{ LIMIT: LIMIT }`.", places }]
+    [Warning { message: "Since 0.0.26, a field in a pattern that is only a name, as in `{ LIMIT }`, matches any value, even when `LIMIT` is a constant or an enum variant. To compare with it, write `{ LIMIT: LIMIT }`.", places }]
 }

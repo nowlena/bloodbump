@@ -42,6 +42,19 @@ test "code that could build a value is not reported as a pattern" {
     assert sure_ones("Outer { inner: Load { LIMIT } } => 1") == 1
     assert sure_ones("let a = Load { LIMIT }") == 0
     assert sure_ones("f(Load { LIMIT })") == 0
+    assert sure_ones("let a = f(Load { LIMIT })") == 0
+    assert sure_ones("let a = (Load { LIMIT }, 1)") == 0
+    assert sure_ones("if f(Load { LIMIT }) { 1 }") == 0
+    assert sure_ones("a = Load { LIMIT } || on") == 0
+}
+
+test "a pattern inside another is reported too" {
+    for text in [
+        "(.Some { LIMIT }, true) => 1", "(true, .Some { LIMIT }) => 1", ".Some(.Left { LIMIT }) => 1", "[.Left { LIMIT }, _] => 1",
+        ".Left { LIMIT } if on => 1", ".Left { LIMIT } | .Right { MIN: 1 } => 1", "(.Left { LIMIT }, _) if on => 1",
+        "if o is .Some(.Left { LIMIT }) { 1 }", "while o is .Some(.Left { LIMIT }) && on { }",
+        "let (.Left { LIMIT }, _) = o else { return }", "let .Some(.Left { LIMIT }) = o else { return }",
+    ] { assert sure_ones(text) == 1 }
 }
 
 test "a change is reported only to a project that uses it and passes that release" {
