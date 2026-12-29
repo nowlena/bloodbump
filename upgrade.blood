@@ -201,6 +201,15 @@ pub fn currency(dir: str) -> Currency needs { std.sys.Fs, std.sys.Process } fail
 @derive(Copy)
 pub struct Choices { pub run_tests: bool = true, pub allow_dirty: bool = false }
 
+/// What to say when a file or a program could not be used.
+pub fn io_reason(path: str, kind: std.sys.IoKind) -> str {
+    if kind == .NotFound && path == "blood" {
+        return "Bloodbump runs `blood`, which is not on PATH. Blood's installer puts it in ~/.blood/bin, so run `export PATH=\"$$HOME/.blood/bin:$$PATH\"` and try again. If it isn't there, install Blood first: https://github.com/anomalyco/blood."
+    }
+    if kind == .NotFound && (path == "git" || path == "curl") { return "Bloodbump runs `$path`, which is not on PATH. Install it, then run this again." }
+    "$path: ${kind.message()}."
+}
+
 /// Moves the project in `dir` to `to`, repairs what it can prove, and lists the rest.
 ///
 /// Run it again after making edits: on the target version it only checks, repairs and tests.
@@ -213,7 +222,7 @@ pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
     let start = snapshot(dir)?
     move_project(dir, from, to, choices.run_tests) catch {
         Refusal { why, .. } => fail Refusal { why, trace: start.trace(dir)? }
-        std.sys.IoError { path, kind } => fail Refusal { why: "$path: ${kind.message()}.", trace: start.trace(dir)? }
+        std.sys.IoError { path, kind } => fail Refusal { why: io_reason(path, kind), trace: start.trace(dir)? }
         std.Malformed => fail Refusal { why: "A project file is not UTF-8 text.", trace: start.trace(dir)? }
     }
 }

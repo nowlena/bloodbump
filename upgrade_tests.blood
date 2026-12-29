@@ -220,3 +220,9 @@ test "places that no edit fixes wait until the others had their turn" {
     assert next_to_copy(all, [a.fault.clone(), b.fault.clone()], []) == .None
     assert next_to_copy([complaint("view_escapes", "pkg/ui/m.blood", 5)], [], ["pkg/ui"]) == .None
 }
+
+test "a missing program says how to get it" {
+    assert io_reason("blood", .NotFound).contains("export PATH=\"$$HOME/.blood/bin:$$PATH\"")
+    assert io_reason("git", .NotFound).contains("Install it")
+    assert io_reason("a.blood", .Denied).starts_with("a.blood: ")
+}

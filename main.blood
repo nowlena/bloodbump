@@ -153,7 +153,7 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Fs, std.sys.Proc
         upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty })?
     } catch {
         Refusal { why, trace } => Upgrade.stopped(Refusal { why, trace }, from, to)
-        std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: "$path: ${kind.message()}." }, from, to)
+        std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: io_reason(path, kind) }, from, to)
         std.Malformed => Upgrade.stopped(Refusal { why: "A project file is not UTF-8 text." }, from, to)
     }
     result.update = update_notice()
