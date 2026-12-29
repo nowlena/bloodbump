@@ -211,3 +211,12 @@ test "someone who replaces the old HTTP client is told about redirects" {
     assert advice(f).contains("http.execute_with_redirects")
     assert !advice(Fault { message: "http.Other is not bound", ..f.clone() }).contains("redirects")
 }
+
+test "places that no edit fixes wait until the others had their turn" {
+    let (a, b) = (complaint("view_escapes", "m.blood", 5), complaint("view_escapes", "m.blood", 9))
+    let all: Vec<Complaint> = [complaint("unbound_name", "m.blood", 1), a.clone(), b.clone()]
+    assert next_to_copy(all, [], []) == .Some(1)
+    assert next_to_copy(all, [a.fault.clone()], []) == .Some(2)
+    assert next_to_copy(all, [a.fault.clone(), b.fault.clone()], []) == .None
+    assert next_to_copy([complaint("view_escapes", "pkg/ui/m.blood", 5)], [], ["pkg/ui"]) == .None
+}

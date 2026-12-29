@@ -613,17 +613,26 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     left = require_owned(dir, version, move left, "view_escapes", copies, mut repairs)?
     let spent: u64 = 0
     let tries: u64 = 0
-    let at: u64 = 0
-    while at < left.len() && spent < REPAIR_CHECKS {
+    let done = repairs.len()
+    // Places where every edit was tried and none worked. They wait until the others had their turn.
+    let stuck: Vec<Fault> = []
+    let seen: Vec<Fault> = []
+    // Whether an edit was kept since the first of them, which can make one of them work now.
+    let moved = false
+    while spent < REPAIR_CHECKS && tries < REPAIR_TRIES {
+        let .Some(at) = next_to_copy(left, stuck, copies) else {
+            if !moved || stuck.is_empty() { break }
+            stuck = []
+            moved = false
+            continue
+        }
         let target = left[at].fault.clone()
-        at += 1
-        if !may_need_clone(target.code) || !is_inside(target.file) || is_under(target.file, copies) { continue }
         let path = std.path.join(dir, target.file)
-        if !std.sys.Fs.exists(path)? { continue }
+        if !std.sys.Fs.exists(path)? { stuck.push(target.clone()); seen.push(target); continue }
         let original = std.sys.Fs.read_text(path)?
         let lines = original.split("\n")
         let solved = false
-        for spot in spots(left[at - 1].text, target.file) {
+        for spot in spots(left[at].text, target.file) {
             if solved || spot.line > lines.len() { continue }
             let line = lines[spot.line - 1].clone()
             // Handing a value over costs nothing, so it is tried before copying it.
@@ -650,11 +659,22 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
                 }
             }
         }
-        if solved { at = 0 } else { std.sys.write_text(path, original)? }
+        if solved { moved = true }
+        else {
+            std.sys.write_text(path, original)?
+            // Stopped by the limit, it has not been tried in full.
+            if spent < REPAIR_CHECKS && tries < REPAIR_TRIES { stuck.push(target.clone()); seen.push(target) }
+        }
         settle(dir)?
     }
-    limited = at < left.len()
+    // A run that repaired nothing would stop at the same place again.
+    limited = repairs.len() > done && next_to_copy(left, seen, copies).is_some()
     left
+}
+
+/// The first problem that a copy may solve, leaving out those in `skip` and in copies of Blood's packages.
+pub fn next_to_copy(left: Vec<Complaint>, skip: Vec<Fault>, copies: Vec<str>) -> Option<u64> {
+    left.find_index({ c => may_need_clone(c.fault.code) && is_inside(c.fault.file) && !is_under(c.fault.file, copies) && !skip.contains(c.fault) })
 }
 
 /// Blood's own lists of names that moved or changed, from every release after `from`, up to `version`.
