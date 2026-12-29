@@ -76,6 +76,7 @@ make it. GitHub checks them too, and pull request titles.
 - Every stop must say what to do next and whether files changed.
 - Advice must come from a fix that was tried and passed. Say less rather than guess.
 - A new repair or piece of advice gets an example in `PATTERNS.md`. If the script can't prove it, leave it out.
+- Don't rename a heading in `PATTERNS.md`. Released programs name them in their advice, and people look them up on the site.
 - Try the fix that copies nothing before the one that copies.
 - A change that compiles goes in `known_changes` only after running the same code on both versions shows it.
 - Write an edit that the compiler has not judged with `try_text` or `try_texts`, and call `settle` after, so a run that is killed leaves nothing behind.

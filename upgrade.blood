@@ -873,40 +873,46 @@ pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
     found
 }
 
+/// Where to read the entries of PATTERNS.md that show a fix as code. `scripts/check-patterns.py` checks that they exist.
+priv fn see(entries: Vec<str>) -> str {
+    " For the code before and after, read ${std.text.join(["\"$e\"" for e in entries], " or ")} in https://bloodbump.com/patterns.md."
+}
+
 /// How to fix a problem. Only advice seen to work on real projects is specific.
 pub fn advice(f: Fault) -> str {
     let (code, message) = (f.code.clone(), f.message.clone())
     if may_need_clone(code) || code == "live_view" {
-        return "An owned part is taken from a value that is only borrowed. If its type is a type parameter, add the bound `std.Storable` to that, as in `<T: Trait + std.Storable>`. Otherwise copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`."
+        let more = if code == "view_escapes" { see(["Keep part of a list's items", "Copy the rest of a struct", "Keep a generic value"]) } else { "" }
+        return "An owned part is taken from a value that is only borrowed. If its type is a type parameter, add the bound `std.Storable` to that, as in `<T: Trait + std.Storable>`. Otherwise copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`.${more}"
     }
     if code == "non_exhaustive_match" {
-        return "The new version added cases to this enum. Run `blood show` with the enum's name, such as `blood show std.sys.IoKind`, to read what each case named in `message` means, then add an arm for each. Use `_ =>` only if one answer is right for every future case."
+        return "The new version added cases to this enum. Run `blood show` with the enum's name, such as `blood show std.sys.IoKind`, to read what each case named in `message` means, then add an arm for each. Use `_ =>` only if one answer is right for every future case.${see(["An enum has a new case"])}"
     }
     if code == "unreachable_match_arm" || code == "unreachable_catch_arm" {
-        return "Look for a constant before you delete this arm. Since 0.0.26, an earlier arm such as `Load { LIMIT } =>` matches any value, even when `LIMIT` is a constant. If an earlier arm does that, write `Load { LIMIT: LIMIT } =>` there and keep this arm. Follow the message only when no earlier arm does."
+        return "Look for a constant before you delete this arm. Since 0.0.26, an earlier arm such as `Load { LIMIT } =>` matches any value, even when `LIMIT` is a constant. If an earlier arm does that, write `Load { LIMIT: LIMIT } =>` there and keep this arm. Follow the message only when no earlier arm does.${see(["Compare a field with a constant"])}"
     }
     if code == "unsupported_pattern" {
-        return "If the pattern names a constant, as in `x is .Left { LIMIT }`, write `x is .Left { LIMIT: LIMIT }`. Since 0.0.26 the short form matches any value. Otherwise follow the message."
+        return "If the pattern names a constant, as in `x is .Left { LIMIT }`, write `x is .Left { LIMIT: LIMIT }`. Since 0.0.26 the short form matches any value. Otherwise follow the message.${see(["Compare a field with a constant"])}"
     }
     if code == "unbound_name" && (message.contains("http.FetchRequest") || message.contains("http.Pool")) {
-        return "The HTTP client was replaced. Build an `http.ClientRequest`, and send it with `http.execute_with_redirects`: the old call followed up to 5 redirects, and `http.Client.execute` follows none. Use that one only where the old request set `max_redirects: 0`. `timeout_ms` is `total_ms` now. Set `connect_ms`, `headers_ms` and `idle_ms` too, because their defaults are short."
+        return "The HTTP client was replaced. Build an `http.ClientRequest`, and send it with `http.execute_with_redirects`: the old call followed up to 5 redirects, and `http.Client.execute` follows none. Use that one only where the old request set `max_redirects: 0`. `timeout_ms` is `total_ms` now. Set `connect_ms`, `headers_ms` and `idle_ms` too, because their defaults are short.${see(["Send a request with the new HTTP client"])}"
     }
     if code == "unbound_name" {
         return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."
     }
     if code == "call_aliases" { return "Two arguments use the same value. Compute one into a local before the call." }
-    if code == "undeclared_dep" { return "Add the package named in `message` to `deps` in that package's package.blood, or to `test_deps` if only tests use it. One of Blood's own packages needs `source: .Blood`. Then run `blood pkg lock`. If that asks for permissions, understand why before you grant them." }
+    if code == "undeclared_dep" { return "Add the package named in `message` to `deps` in that package's package.blood, or to `test_deps` if only tests use it. One of Blood's own packages needs `source: .Blood`. Then run `blood pkg lock`. If that asks for permissions, understand why before you grant them.${see(["Use a package that another one brought in"])}" }
     if code == "service_wiring" && message.starts_with("a `@c_fn` or `@export` function") {
-        return "Blood code can call an exported function only from a program's own root, and since 0.0.26 a package that another package depends on isn't one. If the calls are only there to keep the functions in a library, delete them: `@export` functions are built without being called. Otherwise move the function's body into a plain function, and call that from both places."
+        return "Blood code can call an exported function only from a program's own root, and since 0.0.26 a package that another package depends on isn't one. If the calls are only there to keep the functions in a library, delete them: `@export` functions are built without being called. Otherwise move the function's body into a plain function, and call that from both places.${see(["Call an exported function"])}"
     }
     if sealed_field(f) is .Some(field) {
-        return "Since 0.0.22, only the package that marks a field `priv` can read it. Call one of its public functions instead, after reading what it does: one with the same name can still give another value. `blood map --sig` lists them for a package, as in `blood map --sig 'ui.doc.*'`. If the package is yours, add a function there that returns `$field`, or remove `priv` from the field."
+        return "Since 0.0.22, only the package that marks a field `priv` can read it. Call one of its public functions instead, after reading what it does: one with the same name can still give another value. `blood map --sig` lists them for a package, as in `blood map --sig 'ui.doc.*'`. If the package is yours, add a function there that returns `$field`, or remove `priv` from the field.${see(["Read a private field"])}"
     }
     if is_lost_program(f) {
-        return "Since 0.0.26, a package that another package depends on can be a program only when the package.blood at the project's top names it in `entry`. If there is no such file, add one with `name: \"root\"` and `entry: \"${program_of(f)}\"`. It can name one package. For any other, move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too."
+        return "Since 0.0.26, a package that another package depends on can be a program only when the package.blood at the project's top names it in `entry`. If there is no such file, add one with `name: \"root\"` and `entry: \"${program_of(f)}\"`. It can name one package. For any other, move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too.${see(["A library that is also a program"])}"
     }
     if code == "cannot_mutate_immutable_borrow" {
-        return "If this is in a function or `impl` with a type parameter, 0.0.26 refuses `mut` because the value might be borrowed. Add the bound `std.Storable` to that parameter, as in `<T: Trait + std.Storable>`, and to its callers when Blood asks. Write a call such as `T.make()` as `Trait.make<T>()` once `T` has two bounds. In other code, follow the message."
+        return "If this is in a function or `impl` with a type parameter, 0.0.26 refuses `mut` because the value might be borrowed. Add the bound `std.Storable` to that parameter, as in `<T: Trait + std.Storable>`, and to its callers when Blood asks. Write a call such as `T.make()` as `Trait.make<T>()` once `T` has two bounds. In other code, follow the message.${see(["Change a generic value"])}"
     }
     // The same code covers many unrelated refusals, so say this only when a permission is what is missing.
     if code == "service_wiring" && message.contains("was not granted") { return "Give the package the permission named in `message`, in its `Dep` in package.blood, or stop using it." }

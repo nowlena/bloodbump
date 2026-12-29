@@ -39,6 +39,7 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
    code that runs often.
 
 [`PATTERNS.md`](PATTERNS.md) shows the best fix for each kind of problem, with code that was run on both versions.
+Where one of its entries fits a problem, `advice` names it.
 
 `problems[].line` is where the refused code starts, so the edit can belong further down. `detail` shows
 the code. `notes` is the path to Blood's own release notes for the new version. Read them when `advice`

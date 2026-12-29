@@ -122,6 +122,12 @@ test "advice follows the message when one code covers unrelated problems" {
     assert advice(fault("cannot_mutate_immutable_borrow", "m")).contains("std.Storable")
 }
 
+test "advice names the pattern that shows it as code, and only where one fits" {
+    assert advice(fault("non_exhaustive_match", "m")).ends_with("read \"An enum has a new case\" in https://bloodbump.com/patterns.md.")
+    assert advice(fault("view_escapes", "m")).contains("\"Copy the rest of a struct\" or \"Keep a generic value\"")
+    for code in ["moved_read_param", "unbound_name", "call_aliases", "anything_else"] { assert !advice(fault(code, "m")).contains("patterns.md") }
+}
+
 test "lines that a rewrite changed are counted, not lines that moved" {
     assert new_lines("a\nb\nc\n", "a\nb\nc\n") == 0
     assert new_lines("a\nb\nc\n", "a\nB\nc\n") == 1

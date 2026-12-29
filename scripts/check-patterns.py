@@ -17,6 +17,8 @@ correct the entry, and add the new version to the line that opens the example.
 The line near the top of PATTERNS.md that says which Blood the examples were checked on must name that version.
 With `--write`, it is updated once every example goes as described.
 
+Bloodbump's advice names entries of PATTERNS.md, as in `see(["Read a private field"])`. Each must be a heading there.
+
 Run it from the top folder, after building ./bloodbump. It needs Blood, Git, and Clang 16 or newer.
 """
 import json, os, pathlib, re, subprocess, sys, tempfile
@@ -106,6 +108,11 @@ def main():
         if not pathlib.Path.home().joinpath(".blood/toolchains", f"v{version}").exists():
             subprocess.run(["blood", "toolchain", "install", version], check=True)
     jobs, wrong = [], []
+    headings = re.findall(r"^## (.+)$", text, re.M)
+    advised = [e for call in re.findall(r"see\(\[(.+?)\]\)", (ROOT / "upgrade.blood").read_text()) for e in re.findall(r'"([^"]+)"', call)]
+    assert advised, "found no advice that names an entry"
+    unknown = [e for e in advised if e not in headings]
+    if unknown: sys.exit(f"upgrade.blood names entries that PATTERNS.md doesn't have: {', '.join(unknown)}")
     with ThreadPoolExecutor(4) as pool:
         for line, words, code in found:
             versions = sorted((v for v in words if VERSION.match(v)), key=order)
