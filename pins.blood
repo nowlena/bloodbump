@@ -32,6 +32,9 @@ const REPOSITORY: str = "https://github.com/anomalyco/blood"
 /// Lines longer than this are generated files, not settings.
 const LONGEST_LINE: u64 = 400
 
+/// A paragraph on one line of a README is longer, and people wrote it.
+const LONGEST_PARAGRAPH: u64 = 4000
+
 /// Reads `git ls-remote --tags`, keeping plain version tags.
 pub fn Tag.parse_all(text: str) -> Vec<Tag> {
     let tags: Vec<Tag> = []
@@ -114,7 +117,7 @@ pub fn version_lines(dir: str, marks: Vec<str>) -> Vec<Pin> needs { std.sys.Proc
 pub fn parse_pin(line: str) -> Option<Pin> {
     let file = std.text.split_once(line, ":") catch { std.NotFound => return .None }
     let rest = std.text.split_once(file.after, ":") catch { std.NotFound => return .None }
-    if rest.after.len() > LONGEST_LINE { return .None }
+    if rest.after.len() > (if is_prose(file.before) { LONGEST_PARAGRAPH } else { LONGEST_LINE }) { return .None }
     let number = std.num.parse_u64(rest.before) ?? 0
     if number == 0 { return .None }
     .Some(Pin { file: file.before.clone(), line: number, text: rest.after.trim() })

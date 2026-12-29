@@ -45,6 +45,9 @@ test "places naming the old version, its commit or a checksum are listed, settin
 test "a git grep answer becomes a place" {
     assert parse_pin("a/b.yml:12:  x: 0.0.23") == .Some(Pin { file: "a/b.yml", line: 12, text: "x: 0.0.23" })
     assert parse_pin("no place here") == .None
+    // A long line is generated code, except in prose, where it is a paragraph.
+    let long = "${"word ".repeat(100)}Blood 0.0.22"
+    assert parse_pin("a.js:1:$long").is_none() && parse_pin("README.md:1:$long").is_some()
 }
 
 test "checksums are kept for compiler downloads only" {
