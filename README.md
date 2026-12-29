@@ -224,7 +224,15 @@ Each line of the list is `owner/name commit [folder]`. Findings are in [`reports
 
 This repository upgrades itself. Several times a day, [`stay-current.yml`](.github/workflows/stay-current.yml)
 compares the Blood version pinned here with the newest release. When there is a new one, it builds the tool
-from this code, runs `bloodbump upgrade` here and opens a pull request with the result.
+from this code, runs `bloodbump upgrade` here, and runs every check on the new version, including each example
+in [`PATTERNS.md`](PATTERNS.md). It opens a pull request with the results, whether they pass or not.
+
+To rehearse that without waiting for a release, name a commit from before an earlier move. It works on a copy,
+and opens no pull request:
+
+```sh
+scripts/stay-current.sh --rehearse 7cab1f9^
+```
 
 ## License
 
