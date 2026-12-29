@@ -1,0 +1,89 @@
+namespace bloodbump
+
+/// Whether a program was refused because its package no longer counts as one.
+///
+/// Since 0.0.26, that happens to a package that another package depends on. Blood words it in several ways,
+/// depending on what the program asks for first.
+pub fn is_lost_program(f: Fault) -> bool {
+    f.code == "service_wiring" && f.owner.ends_with(".main") && (f.message.contains("only a program root grants it")
+        || f.message.contains(" in a non-entry function") || f.message.contains("the enclosing definition does not hold"))
+}
+
+/// The refused definition's own name. Blood can put the package in front, as in `game:game.main`.
+pub fn program_of(f: Fault) -> str { let parts = f.owner.split(":"); parts[parts.len() - 1].clone() }
+
+/// The package that every one of `programs` belongs to, and the program it starts by default.
+///
+/// None when they belong to several packages, because the manifest at the top can name only one.
+/// `manifests` are those of the project's own packages.
+pub fn program_to_name(programs: Vec<str>, manifests: Vec<str>) -> Option<(str, str)> {
+    let found = ""
+    for program in programs {
+        let best = ""
+        for text in manifests {
+            let name = field_of(text, "name")
+            if !name.is_empty() && program.starts_with("$name.") && name.len() > best.len() { best = name.clone() }
+        }
+        if best.is_empty() || (!found.is_empty() && best != found) { return .None }
+        found = best
+    }
+    if found.is_empty() { return .None }
+    let own = manifests.find({ text => field_of(text, "name") == found }) ?? ""
+    let entry = field_of(own, "entry")
+    if entry.is_empty() {
+        entry = programs[0].clone()
+        for p in programs { if p.len() < entry.len() { entry = p.clone() } }
+    }
+    .Some((found, entry))
+}
+
+/// What a manifest says for one of the package's own fields, or empty. Fields of its `deps` don't count.
+pub fn field_of(manifest: str, field: str) -> str {
+    let code = only_code(manifest)
+    let depth: u64 = 0
+    let at: u64 = 0
+    while at < code.len() {
+        let c = code.byte(at)
+        if c == '{' || c == '[' { depth += 1 }
+        else if (c == '}' || c == ']') && depth > 0 { depth -= 1 }
+        else if depth == 1 && holds(code, at, "$field:") && (at == 0 || !is_word(code.byte(at - 1))) {
+            let parts = manifest[at..].clone().split("\"")
+            return if parts.len() > 1 { parts[1].clone() } else { "" }
+        }
+        at += 1
+    }
+    ""
+}
+
+/// Names a refused program in a new package.blood at the top, which lets its package be a program again.
+///
+/// The program keeps its name, so the scripts and notes that build it stay right. It gets back what it had on
+/// the old version and nothing more, and Blood still doesn't read code that is outside every package.
+/// Kept only if no program of the project is refused any longer.
+priv fn name_program(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
+    let programs: Vec<str> = []
+    for c in start {
+        let name = program_of(c.fault)
+        if is_lost_program(c.fault) && !programs.contains(name) { programs.push(name) }
+    }
+    let path = std.path.join(dir, "package.blood")
+    if programs.is_empty() || std.sys.Fs.exists(path)? || !std.sys.Fs.exists(std.path.join(dir, "workspace.blood"))? { return start }
+    let manifests = [f.1.clone() for f in project_files(dir)? if base_name(f.0) == "package.blood"]
+    let .Some((package, entry)) = program_to_name(programs, manifests) else { return start }
+    if manifests.any({ m => field_of(m, "name") == "root" }) { return start }
+    let text = "// Since Blood 0.0.26, a package that others depend on can be a program only when this file names it.\nPackage {\n    name: \"root\"\n    entry: \"$entry\"\n}\n"
+    try_text(dir, path, ("", text))?
+    let now = check(dir, version) catch {
+        e => { std.sys.Fs.remove(path)?; settle(dir)?; fail e }
+    }
+    if now.any({ c => is_lost_program(c.fault) || c.fault.file == "package.blood" || c.fault.file.is_empty() }) {
+        std.sys.Fs.remove(path)?
+        settle(dir)?
+        return start
+    }
+    settle(dir)?
+    std.sys.Stdio.eprintln("named $entry as the program in a new package.blood, so $package stays one")
+    repairs.push(Repair { file: "package.blood", line: 1, kind: "root", before: "", after: "Package { name: \"root\" entry: \"$entry\" }" })
+    now
+}

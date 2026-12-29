@@ -379,7 +379,8 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
         }
     }
     // Only the run that moves the project knows these, so an agent that has more to do first must not lose them.
-    let keep = if from == to { "" } else { "${reminder(result, to)}$others" }
+    let fresh = if result.repairs.any({ r => r.kind == "root" }) { " package.blood at the top is new, so `git diff` doesn't show it. Add it to the commit." } else { "" }
+    let keep = "${if from == to { "" } else { reminder(result, to) }}$others$fresh"
     if result.problems.len() > 0 {
         result.status = "needs_edits"
         // The limit keeps one run short. What it didn't get to may need no edit by hand.
@@ -388,7 +389,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
         return result
     }
     if !run_tests {
-        result.next = "${skipped_tests(result.next)}$others"
+        result.next = "${skipped_tests(result.next)}$others$fresh"
         return result
     }
     std.sys.Stdio.eprintln("testing on $to")
@@ -407,7 +408,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
         result.test_output = tail(tested.output, 60)
         result.next = "The code compiles but its tests fail. ${blame(earlier.state, from, to)} Then $again.$keep"
     }
-    else { result.next.push(others) }
+    else { result.next.push("$others$fresh") }
     if strays.len() > 0 { result.next.push(" Running the tests also changed ${shortened(["`$f`" for f in strays], 6)}. Leave that out of the commit unless you want it.") }
     result
 }
@@ -583,12 +584,15 @@ priv fn explain_missing(message: str) -> str {
 priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: Vec<Repair>, mut offers: Vec<Offer>, mut limited: bool) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let copies = copied_packages(dir)?
-    let left = rename(dir, version, start, copies, mut repairs)?
+    let named = name_program(dir, version, move start, mut repairs)?
+    let left = rename(dir, version, named, copies, mut repairs)?
     // A moved name can belong to a package that isn't declared yet, and declaring it can reveal more moved names.
     let declared = repairs.len()
     left = declare(dir, version, move left, copies, mut repairs, mut offers)?
     left = adopt(dir, version, move left, copies, mut repairs, mut offers)?
     if repairs.len() > declared { left = rename(dir, version, left, copies, mut repairs)? }
+    // Blood reads what a program does only after it has found every package.
+    left = name_program(dir, version, move left, mut repairs)?
     left = require_owned(dir, version, move left, copies, mut repairs)?
     let spent: u64 = 0
     let tries: u64 = 0
@@ -823,11 +827,8 @@ pub fn advice(f: Fault) -> str {
     if code == "service_wiring" && message.starts_with("a `@c_fn` or `@export` function") {
         return "Blood code can call an exported function only from a program's own root, and since 0.0.26 a package that another package depends on isn't one. If the calls are only there to keep the functions in a library, delete them: `@export` functions are built without being called. Otherwise move the function's body into a plain function, and call that from both places."
     }
-    // Blood words this in several ways, depending on what the program asks for first.
-    let lost_root = message.contains("only a program root grants it") || message.contains(" in a non-entry function")
-        || (f.owner.ends_with(".main") && message.contains("the enclosing definition does not hold"))
-    if code == "service_wiring" && lost_root {
-        return "If this is in `main`: since 0.0.26 a package that another package depends on can't also be a program. Move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too."
+    if is_lost_program(f) {
+        return "Since 0.0.26, a package that another package depends on can be a program only when the package.blood at the project's top names it in `entry`. If there is no such file, add one with `name: \"root\"` and `entry: \"${program_of(f)}\"`. It can name one package. For any other, move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too."
     }
     if code == "cannot_mutate_immutable_borrow" {
         return "If this is in a function or `impl` with a type parameter, 0.0.26 refuses `mut` because the value might be borrowed. Add the bound `std.Storable` to that parameter, as in `<T: Trait + std.Storable>`, and to its callers when Blood asks. Write a call such as `T.make()` as `Trait.make<T>()` once `T` has two bounds. In other code, follow the message."

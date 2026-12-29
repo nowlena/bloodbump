@@ -471,9 +471,10 @@ They say what replaces each part. `otel` and `otel.http` replace `log.otlp`. Not
 
 ## A library that is also a program
 
-Since 0.0.26, a package that another package depends on can't also be a program.
+Since 0.0.26, a package that another package depends on can be a program only when the `package.blood` at the
+project's top names it.
 
-```blood 0.0.25=pass 0.0.26=service_wiring
+```blood 0.0.25=pass 0.0.26=service_wiring before=root
 // file: workspace.blood
 Workspace {
     members: ["lib", "app"]
@@ -506,7 +507,52 @@ namespace app
 pub fn twice() -> str { "${lib.hello()} ${lib.hello()}" }
 ```
 
-**Best:** move `main` into a small package of its own.
+**Best:** if the project has no `package.blood` at its top, add one that names the program. The program keeps its
+name, so nothing that builds it has to change. Bloodbump does this when every refused `main` is in one package.
+
+```blood 0.0.25=pass 0.0.26=pass after=root
+// file: package.blood
+// Since Blood 0.0.26, a package that others depend on can be a program only when this file names it.
+Package {
+    name: "root"
+    entry: "lib.main"
+}
+// file: workspace.blood
+Workspace {
+    members: ["lib", "app"]
+}
+// file: lib/package.blood
+Package {
+    name: "lib"
+    version: "0.1.0"
+    entry: "lib.main"
+}
+// file: lib/lib.blood
+namespace lib
+
+pub fn hello() -> str { "hello" }
+
+pub fn main() {
+    provide { std.sys.Host } {
+        std.sys.Stdio.eprintln(hello())
+    }
+}
+// file: app/package.blood
+Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "lib" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn twice() -> str { "${lib.hello()} ${lib.hello()}" }
+```
+
+`entry` can name only one package. It covers every `main` in that package.
+
+**For any other package:** move its `main` into a small package of its own. The program gets a new name, so
+change the scripts that build it.
 
 ```blood 0.0.25=pass 0.0.26=pass
 // file: workspace.blood

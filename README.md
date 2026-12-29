@@ -104,6 +104,7 @@ the old version, before anything was changed. Only the run that moves the projec
 | `rename` | Used a name's new spelling |
 | `syntax` | Replaced syntax that was removed, or a call that is no longer needed |
 | `dependency` | Changed `package.blood`: listed a package, took out one that Blood deleted, or took away a permission that Blood no longer lets a package have. `after` is empty when the whole entry is gone |
+| `root` | Added a `package.blood` at the top that names a program, so that its package can stay a library too |
 | `bound` | Required `std.Storable` in generic code |
 | `move` | Handed a list over to a loop. Nothing is copied |
 | `clone` | Copied a value that is only borrowed |
@@ -167,7 +168,9 @@ covers what all of them changed.
    compiler refuses a borrowed value, it first tries handing the whole list to the loop, which copies nothing.
    If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names. Where it
    refuses `mut` in generic code, it adds the bound `std.Storable` there and in every caller that then needs
-   it. The compiler judges each edit, and one that it refuses is undone.
+   it. Where it refuses a program because other packages use the same package, it adds a `package.blood` at the
+   top that names the program, which gives it back what it had before. The compiler judges each edit, and one
+   that it refuses is undone.
 
    It never approves a permission. A package keeps the ones your project already grants it. If it needs a
    new one, the exact lines to add are in that problem's `advice`, for you to decide. It can take away a

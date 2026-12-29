@@ -6,6 +6,8 @@ pub enum Trace {
     Nothing
     /// Git can undo all of it.
     Edited
+    /// The same, except for a package.blood that the upgrade added.
+    Added
     /// The project had uncommitted changes before the upgrade, and Git can't tell the two apart.
     Mixed
     /// Something changed and there is no Git to undo it with.
@@ -17,6 +19,7 @@ pub fn Trace.text(t: Trace) -> str {
     match t {
         .Nothing => "Nothing was changed."
         .Edited => "Some files were changed: look at `git status`. Undo that with `git restore .` before you run this again."
+        .Added => "Some files were changed and package.blood was added: look at `git status`. Undo that with `git restore .`, and delete package.blood, before you run this again."
         .Mixed => "Some files were changed, and they also hold changes you had not committed. Don't use `git restore .`, which would undo both. Look at `git diff`."
         .NoGit => "Some files were changed, and without Git they can't be undone. Compare them with your own copy."
     }
@@ -33,7 +36,10 @@ priv fn snapshot(dir: str) -> Snapshot needs { std.sys.Fs, std.sys.Process } fai
 
 /// What to say if the upgrade stops now.
 fn Snapshot.trace(s: Snapshot, dir: str) -> Trace needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    if project_files(dir)? == s.files { .Nothing } else { s.state }
+    let now = project_files(dir)?
+    if now == s.files { return .Nothing }
+    let added = now.any({ f => f.0 == "package.blood" }) && !s.files.any({ f => f.0 == "package.blood" })
+    if added && s.state == .Edited { .Added } else { s.state }
 }
 
 /// What a Git command prints, or none when it fails, as it does outside a repository.
@@ -131,7 +137,8 @@ priv fn put_back(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } 
         let now: Option<str> = try std.sys.Fs.read_text(t.path)
         // Leave the file alone if someone has worked on it since.
         if now != .Some(t.after.clone()) { continue }
-        std.sys.write_text(t.path, t.before)?
+        // Only a new file had nothing in it.
+        if t.before.is_empty() { std.sys.Fs.remove(t.path)? } else { std.sys.write_text(t.path, t.before)? }
         std.sys.Stdio.eprintln("undid an edit that an earlier run was still trying in ${t.path}")
         undone += 1
     }

@@ -75,7 +75,8 @@ def upgraded(code, old, new):
         for args in (["init", "-q", "."], ["add", "-A"], ["commit", "-q", "-m", "Start"]):
             subprocess.run(git + args, cwd=folder, check=True, capture_output=True)
         out = run(folder, new, TOOL, "upgrade", "--from", old, "--to", new, "--no-test", "--json").stdout
-        return json.loads(out)["status"], {n: pathlib.Path(folder, n).read_text() for n in files(code)}
+        added = run(folder, new, "git", "ls-files", "--others", "--exclude-standard", "--", "*.blood").stdout
+        return json.loads(out)["status"], {n: pathlib.Path(folder, n).read_text() for n in [*files(code), *added.split()]}
 
 
 def main():

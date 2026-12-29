@@ -1,0 +1,33 @@
+namespace bloodbump
+
+const LIB: str = "// name: \"no\"\nPackage {\n    deps: [Dep { name: \"draw\" }]\n    name: \"game\"\n    entry: \"game.main\"\n}"
+
+const TOOLS: str = "Package { name: \"game.tools\" }"
+
+test "a package's own fields are read, not those of its dependencies" {
+    assert field_of(LIB, "name") == "game"
+    assert field_of(LIB, "entry") == "game.main"
+    assert field_of(LIB, "src") == ""
+    assert field_of("Package { name: \"a\" }", "name") == "a"
+    // `windows.name` is another field, and so is one that only ends the same way.
+    assert field_of("Package { windows: Windows { name: \"w\" } rename: \"r\" name: \"a\" }", "name") == "a"
+}
+
+test "programs of one package are named together" {
+    assert program_to_name(["game.capture.main", "game.main"], [LIB, TOOLS]) == .Some(("game", "game.main"))
+    // The package with the longest name that fits is the one that holds it.
+    assert program_to_name(["game.tools.b.main", "game.tools.main"], [LIB, TOOLS]) == .Some(("game.tools", "game.tools.main"))
+    // The manifest at the top names one package, so two need a person to choose.
+    assert program_to_name(["game.main", "game.tools.main"], [LIB, TOOLS]) == .None
+    assert program_to_name(["other.main"], [LIB]) == .None
+    assert program_to_name([], [LIB]) == .None
+}
+
+test "a refused program is told from other code that lacks a permission" {
+    let f = Fault { code: "service_wiring", message: "`std.sys.Host` is the whole machine, and only a program root grants it: `a.main` becomes one when", owner: "a.main", file: "a.blood", line: 4 }
+    assert is_lost_program(f)
+    assert advice(f).contains("`entry: \"a.main\"`")
+    assert advice(Fault { owner: "a:a.main", ..f.clone() }).contains("`entry: \"a.main\"`")
+    assert !is_lost_program(Fault { owner: "a.run", ..f.clone() })
+    assert !is_lost_program(Fault { message: "`a` was not granted", ..f.clone() })
+}
