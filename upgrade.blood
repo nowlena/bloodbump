@@ -847,7 +847,7 @@ pub fn with_notes(all: Vec<Problem>, notes: Vec<Note>, rules: Vec<Rename>, lock:
             out.push(Problem { advice: "Blood moved or deleted all of `$name`. To see what replaces each name, if anything does, search the `to-*.blood` files beside the file in `notes` for `$name`.", ..p.clone() })
             continue
         }
-        let method = Note.for_method(p.message, notes, rules)
+        let method: Option<Note> = if p.code == "dot_call" { Note.for_method(p.message, notes, rules) } else { .None }
         let note = if method.is_some() { method } else { Note.for_problem(p.detail, notes) }
         if note is .Some(n) && !p.message.contains(n.message) { out.push(Problem { advice: "Blood's own note on `${n.symbol}`: ${n.message}. ${p.advice}", ..p.clone() }) } else { out.push(p.clone()) }
     }

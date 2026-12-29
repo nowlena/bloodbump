@@ -172,6 +172,11 @@ pub fn Note.parse_all(rules: str) -> Vec<Note> {
 /// The type may have been renamed since, and Blood's notes use the name it had.
 pub fn Note.for_method(message: str, notes: Vec<Note>, rules: Vec<Rename>) -> Option<Note> {
     let parts = message.split("`")
+    // Blood gives only the name when nothing in the program has such a method.
+    if parts.len() == 1 && !message.is_empty() && !message.contains(" ") && !message.contains(".") {
+        let same = notes.filter({ n => n.symbol.ends_with(".$message") })
+        return if same.len() == 1 { .Some(same[0].clone()) } else { .None }
+    }
     if parts.len() < 5 || parts[0] != "no method " || parts[2] != " on " { return .None }
     let owners: Vec<str> = [parts[3].split("<")[0].clone()]
     for r in rules { if r.to == owners[0] { owners.push(r.from.clone()) } }

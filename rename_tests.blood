@@ -69,6 +69,9 @@ test "a method that is gone gets the note Blood wrote for the type's old name" {
     assert Note.for_method("no method `.insert` on `std.BitSet`", notes, rules) == .Some(notes[0].clone())
     assert Note.for_method("no method `.insert` on `std.BitSet`", notes, []).is_none()
     assert Note.for_method("expected `u64`, found `str`", notes, rules).is_none()
+    assert Note.for_method("insert", notes, []) == .Some(notes[0].clone())
+    let two: Vec<Note> = [notes[0].clone(), Note { symbol: "other.insert", message: "m" }]
+    assert Note.for_method("insert", two, []).is_none() && Note.for_method("sert", notes, []).is_none()
 }
 
 test "the whole name is read from the line when the compiler names a part" {
