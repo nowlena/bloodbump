@@ -606,6 +606,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     if repairs.len() > declared { left = rename(dir, version, left, copies, mut repairs)? }
     // Blood reads what a program does only after it has found every package.
     left = name_program(dir, version, move left, mut repairs)?
+    left = read_fields(dir, version, move left, copies, mut repairs)?
     left = require_owned(dir, version, move left, "cannot_mutate_immutable_borrow", copies, mut repairs)?
     left = require_owned(dir, version, move left, "view_escapes", copies, mut repairs)?
     let spent: u64 = 0
@@ -840,6 +841,9 @@ pub fn advice(f: Fault) -> str {
     if code == "undeclared_dep" { return "Add the package named in `message` to `deps` in that package's package.blood, or to `test_deps` if only tests use it. One of Blood's own packages needs `source: .Blood`. Then run `blood pkg lock`. If that asks for permissions, understand why before you grant them." }
     if code == "service_wiring" && message.starts_with("a `@c_fn` or `@export` function") {
         return "Blood code can call an exported function only from a program's own root, and since 0.0.26 a package that another package depends on isn't one. If the calls are only there to keep the functions in a library, delete them: `@export` functions are built without being called. Otherwise move the function's body into a plain function, and call that from both places."
+    }
+    if sealed_field(f) is .Some(field) {
+        return "Since 0.0.22, only the package that marks a field `priv` can read it. Call one of its public functions instead. `blood map --sig` lists them for a package, as in `blood map --sig 'ui.doc.*'`. If the package is yours, add a function there that returns `$field`, or remove `priv` from the field."
     }
     if is_lost_program(f) {
         return "Since 0.0.26, a package that another package depends on can be a program only when the package.blood at the project's top names it in `entry`. If there is no such file, add one with `name: \"root\"` and `entry: \"${program_of(f)}\"`. It can name one package. For any other, move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too."

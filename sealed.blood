@@ -1,0 +1,78 @@
+namespace bloodbump
+
+/// The field that another package keeps to itself, when that is why Blood refused the code.
+///
+/// `priv` on a field was there before, and Blood holds other packages to it since 0.0.22.
+pub fn sealed_field(f: Fault) -> Option<str> {
+    if f.code != "sealed_field_read" { return .None }
+    let parts = f.message.split("`")
+    if parts.len() < 3 { .None } else { .Some(parts[1].clone()) }
+}
+
+/// `line` with the first `.field` at or after `column` read through the function of the same name.
+pub fn through_function(line: str, column: u64, field: str) -> Option<str> {
+    if column == 0 || column > line.len() || field.is_empty() { return .None }
+    let code = only_code(line)
+    let from = column - 1
+    loop {
+        let at = std.text.find_from(code, ".$field", from) catch { std.NotFound => return .None }
+        let end = at + field.len() + 1
+        if end < line.len() && (is_word(line.byte(end)) || line.byte(end) == '(') { from = end; continue }
+        return .Some("${line[..end]}()${line[end..]}")
+    }
+}
+
+/// Reads private fields through the function that their package offers under the same name.
+///
+/// The compiler judges every line, and one that it still refuses is put back.
+priv fn read_fields(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let left = start
+    let given_up: Vec<(str, u64)> = []
+    let refused_once: Vec<(str, u64)> = []
+    // One line can read several fields, and the compiler can name more places once the first are gone.
+    for _round in 0..FIELD_ROUNDS {
+        let edits: Vec<Edit> = []
+        let lines: Vec<(str, u64)> = []
+        for c in left {
+            let f = c.fault.clone()
+            let .Some(field) = sealed_field(f) else { continue }
+            let place = (f.file.clone(), f.line)
+            // Columns move once a line has changed, so its next field waits for the next round.
+            if !is_inside(f.file) || is_under(f.file, copies) || given_up.contains(place) || lines.contains(place) { continue }
+            let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
+            let text = if at < edits.len() { edits[at].after.clone() } else { std.sys.Fs.read_text(std.path.join(dir, f.file))? }
+            let line = text.split("\n").get(f.line - std.num.min(f.line, 1)) ?? ""
+            let .Some(once) = through_function(line, column_of(c.text, f), field) else { given_up.push(place); continue }
+            // The line made a copy before. A copy of a view can still be a view, and `to_owned` never is.
+            let edited = if refused_once.contains(place) { once.replace(".$field().clone()", ".$field().to_owned()") } else { once }
+            if at == edits.len() { edits.push(Edit { file: f.file.clone(), before: text.clone(), after: text.clone(), names: [] }) }
+            edits[at].after = with_line(text, f.line, edited)
+            lines.push(place)
+        }
+        if edits.is_empty() { return left }
+        try_texts(dir, [Trial { path: std.path.join(dir, e.file), before: e.before.clone(), after: e.after.clone() } for e in edits])?
+        let now = check(dir, version) catch {
+            e => { restore(dir, [(e.file.clone(), e.before.clone()) for e in edits])?; settle(dir)?; fail e }
+        }
+        // The next private field on the same line is not a sign that this one went wrong.
+        let wrong = [p.clone() for p in lines if now.any({ c => c.fault.file == p.0 && c.fault.line == p.1 && sealed_field(c.fault).is_none() && !left.any({ b => b.fault == c.fault }) })]
+        for e in edits {
+            let kept = e.after.clone()
+            for p in wrong { if p.0 == e.file { kept = with_line(kept, p.1, e.before.split("\n")[p.1 - 1].clone()) } }
+            if kept != e.after { std.sys.write_text(std.path.join(dir, e.file), kept)? }
+            repairs.append_move(changed_lines(e.file, (e.before.clone(), kept), "field"))
+        }
+        settle(dir)?
+        if wrong.len() < lines.len() { std.sys.Stdio.eprintln("read private fields through functions on ${counted(lines.len() - wrong.len(), "line")}") }
+        left = if wrong.is_empty() { now } else { check(dir, version)? }
+        for p in wrong {
+            let copies_view = edits.any({ e => e.file == p.0 && e.after.split("\n")[p.1 - 1].contains("().clone()") })
+            if copies_view && !refused_once.contains(p) { refused_once.push(p.clone()) } else { given_up.push(p.clone()) }
+        }
+    }
+    left
+}
+
+/// How often to look for more private fields before leaving the rest to a person.
+const FIELD_ROUNDS: u64 = 24

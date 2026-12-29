@@ -19,6 +19,7 @@ longer has a package it lists, or the compiler's code.
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
 | `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
+| `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
 | `service_wiring` at an exported function | [Call an exported function](#call-an-exported-function) |
 | Nothing: a test fails | [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays) |
@@ -334,6 +335,86 @@ pub fn load<R: Row + std.Storable>(id: u64) -> Option<R> {
     })
     row
 }
+```
+
+## Read a private field
+
+Since 0.0.22, only the package that marks a field `priv` can read it.
+
+```blood 0.0.21=pass 0.0.26=sealed_field_read before=private-field
+// file: workspace.blood
+Workspace {
+    members: ["page", "app"]
+}
+// file: page/package.blood
+Package {
+    name: "page"
+}
+// file: page/page.blood
+namespace page
+
+pub struct Page { priv text: str, priv edits: u64 }
+
+pub fn Page.new(move text: str) -> Page { Page { text: move text, edits: 0 } }
+
+pub fn Page.text(p: Page) -> view str from { p } { p.text }
+
+pub fn Page.edits(p: Page) -> u64 { p.edits }
+// file: app/package.blood
+Package {
+    name: "app"
+    deps: [Dep { name: "page" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn size(p: page.Page) -> u64 { p.text.len() }
+
+pub fn changed(p: page.Page, seen: u64) -> bool { p.edits != seen }
+
+pub struct Editor { page: page.Page, shown: str }
+
+pub fn show(mut e: Editor) { e.shown = e.page.text.clone() }
+```
+
+**Best:** call the function that the package offers for it. One that answers with a view, such as `Page.text` here,
+copies nothing. Bloodbump does this when the function has the same name as the field. Where the old
+line made a copy with `.clone()`, `.to_owned()` makes the same one from a view.
+
+```blood 0.0.21=pass 0.0.26=pass after=private-field
+// file: workspace.blood
+Workspace {
+    members: ["page", "app"]
+}
+// file: page/package.blood
+Package {
+    name: "page"
+}
+// file: page/page.blood
+namespace page
+
+pub struct Page { priv text: str, priv edits: u64 }
+
+pub fn Page.new(move text: str) -> Page { Page { text: move text, edits: 0 } }
+
+pub fn Page.text(p: Page) -> view str from { p } { p.text }
+
+pub fn Page.edits(p: Page) -> u64 { p.edits }
+// file: app/package.blood
+Package {
+    name: "app"
+    deps: [Dep { name: "page" }]
+}
+// file: app/app.blood
+namespace app
+
+pub fn size(p: page.Page) -> u64 { p.text().len() }
+
+pub fn changed(p: page.Page, seen: u64) -> bool { p.edits() != seen }
+
+pub struct Editor { page: page.Page, shown: str }
+
+pub fn show(mut e: Editor) { e.shown = e.page.text().to_owned() }
 ```
 
 ## Use a package that another one brought in

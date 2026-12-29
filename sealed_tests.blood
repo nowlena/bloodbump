@@ -1,0 +1,21 @@
+namespace bloodbump
+
+test "a private field is read through the function of the same name" {
+    assert through_function("    let n = d.page.text.len()", 13, "text") == .Some("    let n = d.page.text().len()")
+    assert through_function("    if a.rev != b.rev { }", 17, "rev") == .Some("    if a.rev != b.rev() { }")
+    // The place is where the value starts, so an earlier use on the line isn't touched.
+    assert through_function("f(a.text, b.text[0..1])", 11, "text") == .Some("f(a.text, b.text()[0..1])")
+    // Another name that starts the same way, a call, and a text are not the field.
+    assert through_function("f(a.text_size, a.text(), \".text\", a.text)", 3, "text") == .Some("f(a.text_size, a.text(), \".text\", a.text())")
+    assert through_function("f(a.text())", 3, "text") == .None
+    assert through_function("a.text", 0, "text") == .None
+}
+
+test "the field is taken from what the compiler says" {
+    let f = Fault { code: "sealed_field_read", message: "`text` is private: read it through a public function of its package", owner: "app.size", file: "app.blood", line: 5 }
+    assert sealed_field(f) == .Some("text")
+    assert sealed_field(Fault { code: "unbound_name", ..f.clone() }) == .None
+    // How 0.0.22 worded it.
+    assert sealed_field(Fault { message: "text", ..f.clone() }) == .None
+    assert advice(f).contains("function")
+}
