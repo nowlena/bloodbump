@@ -22,12 +22,16 @@ if [ -n "$commit" ]; then
     git clone -q . "$out/copy"
     cd "$out/copy"
     git checkout -q --detach "$commit"
-    blood toolchain install "$(sed -n 's/^ *toolchain: "\([0-9.]*\)".*/\1/p' package.blood)"
+    # Blood refuses a project pinned to a version older than its minimum, unless this names the version.
+    BLOOD_TOOLCHAIN=$(sed -n 's/^ *toolchain: "\([0-9.]*\)".*/\1/p' package.blood)
+    export BLOOD_TOOLCHAIN
+    blood toolchain install "$BLOOD_TOOLCHAIN"
     blood pkg fetch
     (cd site && blood pkg fetch)
 fi
 
 blood build bloodbump.main -o ./bloodbump
+if [ -n "$commit" ]; then unset BLOOD_TOOLCHAIN; fi
 code=0
 ./bloodbump status --json > "$out/status.json" || code=$?
 if [ "$code" -ne 1 ]; then exit "$code"; fi
