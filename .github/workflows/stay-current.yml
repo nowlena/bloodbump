@@ -1,9 +1,8 @@
 name: Stay current
-# Blood can release several times a day. Private repositories pay for minutes, so look every 6 hours;
-# go hourly ("17 * * * *") once this repository is public.
+# Blood can release several times a day, so look every hour.
 on:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       rehearse:
