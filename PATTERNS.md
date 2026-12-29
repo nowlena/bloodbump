@@ -3,7 +3,8 @@
 What to write when a new Blood version refuses your code, or changes what it does. Each entry gives the
 best fix first and says when to use another.
 
-Only proven fixes are here. `scripts/check-patterns.py` runs every example on the versions named above it.
+Only proven fixes are here. `scripts/check-patterns.py` runs every example on the versions named above it,
+and on the version that Bloodbump itself uses.
 Where an entry says that Bloodbump does it for you, the script also checks that Bloodbump writes that same
 code. The line that opens each example records the result: `pass`, `test-fails`, `package-gone` when Blood no
 longer has a package it lists, or the compiler's code.

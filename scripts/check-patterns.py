@@ -10,6 +10,10 @@ The line that opens an example says how it goes on each version:
 Anything else is the compiler's code for the refusal. With `before=NAME`, Bloodbump must turn the example
 into the one marked `after=NAME`. A line such as `// file: lib/package.blood` starts another file.
 
+Every example also runs on the Blood version that package.blood pins, where it must go as it did on the
+newest version it names. So moving this repository to a new Blood shows which examples that Blood changes:
+correct the entry, and add the new version to the line that opens the example.
+
 Run it from the top folder, after building ./bloodbump. It needs Blood, Git, and Clang 16 or newer.
 """
 import json, os, pathlib, re, subprocess, sys, tempfile
@@ -18,6 +22,10 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = str(ROOT / "bloodbump")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def order(version):
+    return [int(n) for n in version.split(".")]
 
 
 def run(folder, version, *command):
@@ -82,14 +90,19 @@ def upgraded(code, old, new):
 def main():
     found = list(examples((ROOT / "PATTERNS.md").read_text()))
     after = {w["after"]: code for _, w, code in found if "after" in w}
+    pinned = re.search(r'^    toolchain: "([\d.]+)"', (ROOT / "package.blood").read_text(), re.M)[1]
+    for line, words, _ in found:
+        named = [v for v in words if VERSION.match(v)]
+        assert named, f"line {line} names no version"
+        newest = max(named, key=order)
+        if order(newest) < order(pinned): words[pinned] = words[newest]
     for version in {v for _, w, _ in found for v in w if VERSION.match(v)}:
         if not pathlib.Path.home().joinpath(".blood/toolchains", f"v{version}").exists():
             subprocess.run(["blood", "toolchain", "install", version], check=True)
     jobs, wrong = [], []
     with ThreadPoolExecutor(4) as pool:
         for line, words, code in found:
-            versions = sorted((v for v in words if VERSION.match(v)), key=lambda v: [int(n) for n in v.split(".")])
-            assert versions, f"line {line} names no version"
+            versions = sorted((v for v in words if VERSION.match(v)), key=order)
             for v in versions:
                 jobs.append((line, f"on {v}", words[v], pool.submit(outcome, code, v)))
             if "before" in words:
@@ -99,7 +112,7 @@ def main():
         got = job.result()
         if got != want:
             wrong.append(f"PATTERNS.md:{line} {what}\n  wanted {want}\n  got    {got}")
-    print("\n".join(wrong) or f"{len(found)} examples checked in {len(jobs)} ways, all as described")
+    print("\n".join(wrong) or f"{len(found)} examples checked in {len(jobs)} ways, up to Blood {pinned}, all as described")
     sys.exit(bool(wrong) or not found)
 
 

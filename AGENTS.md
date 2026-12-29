@@ -44,7 +44,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
 | `PATTERNS.md` | The best fix for each kind of problem. Also served as `/patterns.md` |
-| `scripts/check-patterns.py` | Runs every example in `PATTERNS.md`, and checks that the tool writes the same fixes |
+| `scripts/check-patterns.py` | Runs every example in `PATTERNS.md`, also on the Blood version pinned here, and checks that the tool writes the same fixes |
 | `site/release.blood` | What each release broke, as shown on the site. Keep it the same as `reports/` |
 | `site/upgraded.blood` | Example upgrades of named projects. Every figure and line of code comes from a real run |
 | `site/pages.blood`, `site/home.blood`, `site/layout.blood` | The pages of bloodbump.com, and `/llms.txt` |
