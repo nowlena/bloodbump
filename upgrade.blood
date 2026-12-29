@@ -59,7 +59,7 @@ pub struct Upgrade {
     pub release: Target = Target { commit: "", build: "", files: [] }
 }
 
-/// Whether a project is on the newest Blood.
+/// Whether a project is on the newest Blood. When that can't be told, `next` says why and `latest` is empty.
 @derive(std.Json, Eq, Show)
 pub struct Currency { pub pinned: str, pub latest: str, pub current: bool, pub next: str, pub update: str = "" }
 
@@ -195,6 +195,13 @@ pub fn currency(dir: str) -> Currency needs { std.sys.Fs, std.sys.Process } fail
         else if pin.is_empty() { unknown_version(newest).why }
         else { "Run `bloodbump upgrade`." }
     Currency { pinned: pin, latest: newest, current, next }
+}
+
+/// The answer as text for a person.
+pub fn Currency.text(c: Currency) -> str {
+    // Without a pin, `next` says so.
+    let pin = if c.pinned.is_empty() { "" } else { "Pinned to ${c.pinned}. " }
+    "${pin}The newest is ${c.latest}. ${c.next}${if c.update.is_empty() { "" } else { "\n${c.update}" }}"
 }
 
 /// What the caller chose about safety and speed.

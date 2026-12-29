@@ -226,3 +226,10 @@ test "a missing program says how to get it" {
     assert io_reason("git", .NotFound).contains("Install it")
     assert io_reason("a.blood", .Denied).starts_with("a.blood: ")
 }
+
+test "a project without a pin says so" {
+    let c = Currency { pinned: "", latest: "0.0.26", current: false, next: "Do this." }
+    assert c.text() == "The newest is 0.0.26. Do this."
+    c.pinned = "0.0.24"
+    assert c.text() == "Pinned to 0.0.24. The newest is 0.0.26. Do this."
+}

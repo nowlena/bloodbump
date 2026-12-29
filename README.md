@@ -124,7 +124,7 @@ that moves the project, along with `release`. Other Blood projects in the reposi
 names them, because each needs a run of its own.
 
 `bloodbump status --json` prints `pinned`, `latest`, `current`, `next` and `update`. It exits with 0 when the
-project is current, 1 when a newer version exists and 2 when it can't tell.
+project is current, 1 when a newer version exists and 2 when it can't tell. Then `next` says why.
 
 ### When Bloodbump gets it wrong
 

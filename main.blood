@@ -163,18 +163,19 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Clock, std.sys.F
 }
 
 priv fn run_status(opts: StatusOptions) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    try {
+    let why = try {
         let c = currency(std.sys.Fs.resolve(opts.dir)?)?
         c.update = update_notice()
-        let news = if c.update.is_empty() { "" } else { "\n${c.update}" }
-        let text = if opts.json { std.json.encode(c) } else { "pinned ${c.pinned}, newest ${c.latest}. ${c.next}$news" }
-        std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError => return 2 }
-        if c.current { 0 } else { 1 }
+        std.sys.Stdio.write_out("${if opts.json { std.json.encode(c) } else { c.text() }}\n") catch { std.sys.IoError => return 2 }
+        return if c.current { 0 } else { 1 }
     } catch {
-        Refusal { why, .. } => { std.sys.Stdio.eprintln("bloodbump: $why"); 2 }
-        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("bloodbump: $path: ${kind.message()}"); 2 }
-        std.Malformed => { std.sys.Stdio.eprintln("bloodbump: the manifest is not UTF-8 text"); 2 }
+        Refusal { why, .. } => why
+        std.sys.IoError { path, kind } => io_reason(path, kind)
+        std.Malformed => "The manifest is not UTF-8 text. Save it as UTF-8, then run this again."
     }
+    if opts.json { std.sys.Stdio.write_out("${std.json.encode(Currency { pinned: "", latest: "", current: false, next: why })}\n") catch { std.sys.IoError => return 2 } }
+    else { std.sys.Stdio.eprintln("bloodbump: $why") }
+    2
 }
 
 pub fn main() -> u8 {

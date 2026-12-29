@@ -217,7 +217,7 @@ pub fn llms_text(all_releases: [Release]) -> str {
     out.push("\n## When Bloodbump gets it wrong\n\n")
     let report = report_steps()
     for i in 0..report.len() { out.push("${i + 1}. ${report[i]}\n") }
-    out.push("\n## Other commands\n\n- `bloodbump status --json`: whether the project is on the newest Blood. It exits with 0 when current, 1 when a newer version exists and 2 when it can't tell.\n- `bloodbump upgrade --from X.Y.Z --to X.Y.Z --json`: name the versions yourself.\n- `bloodbump upgrade --dir PATH --json`: for a Blood project in a folder below the top.\n\n## What each release broke\n\n")
+    out.push("\n## Other commands\n\n- `bloodbump status --json`: whether the project is on the newest Blood. It exits with 0 when current, 1 when a newer version exists and 2 when it can't tell. `next` says what to do.\n- `bloodbump upgrade --from X.Y.Z --to X.Y.Z --json`: name the versions yourself.\n- `bloodbump upgrade --dir PATH --json`: for a Blood project in a folder below the top.\n\n## What each release broke\n\n")
     for r in all_releases {
         let what = if r.broke == 0 { "nothing we could find" } else { "causes and fixes" }
         out.push("- [Blood ${r.version}](https://bloodbump.com/releases/${r.version}.md): $what, also as [JSON](https://bloodbump.com/releases/${r.version}.json)\n")
