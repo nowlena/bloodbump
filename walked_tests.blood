@@ -1,0 +1,32 @@
+namespace bloodbump
+
+priv fn walk_fault(message: str, line: str) -> (Fault, str) {
+    (Fault { code: "type_mismatch", message: message.clone(), owner: "", file: "a.blood", line: 3 }, "[check] rejected type_mismatch: $message\n --> a.blood:3:9\n  |\n3 | $line")
+}
+
+test "a path from walk is read as text or bytes, whichever the code needs" {
+    let file = "let w = walk.Walk.new(opts)"
+    let (text, shown) = walk_fault("expected `str`, found `std.path.OsPath`", "stat(e.path)")
+    assert is_walked(text, shown)
+    assert walked_candidates(file, "stat(e.path)", text) == ["stat(e.path.to_str_lossy())"]
+    assert walked_candidates(file, "File { path: e.path.clone(), len }", text) == ["File { path: e.path.to_str_lossy(), len }"]
+    let (bytes, _) = walk_fault("expected `[u8]`, found another type", "")
+    assert walked_candidates(file, "let rel: [u8] = e.rel", bytes) == ["let rel: [u8] = e.rel.view_of()"]
+}
+
+test "a path is left alone where text could lose part of it, and where it is set" {
+    let (f, shown) = walk_fault("m", "stat(e.path)")
+    assert walked_candidates("let w = walk.Walk.new(o)\nw.next_raw()", "stat(e.path)", f).is_empty()
+    assert walked_candidates("let e = files[0]", "stat(e.path)", f).is_empty()
+    assert walked_candidates("walk.Walk", "f.path = x", f).is_empty() && walked_candidates("walk.Walk", "f(e.pathology, e.path(1))", f).is_empty()
+    assert !is_walked(Fault { code: "unbound_name", ..f.clone() }, shown)
+    assert is_walked(Fault { code: "dot_call", message: "no method `.starts_with` on `std.path.OsPath`", ..f.clone() }, shown)
+}
+
+test "a depth limit of 0 comes with a warning about what it means now" {
+    let (f, shown) = walk_fault("expected another type, found `u64`", "opts.max_depth = 0")
+    let p = Problem { code: f.code.clone(), file: "a.blood", line: 3, message: f.message.clone(), advice: "", detail: shown }
+    assert depth_advice(p, "walk.Options.from_strs(x)") is .Some(a) && a.contains("Don't write `.Some(0)`")
+    assert depth_advice(p, "let o = Tree { max_depth: 0 }").is_none()
+    assert depth_advice(Problem { detail: "3 | f(x)", ..p.clone() }, "walk.Options").is_none()
+}

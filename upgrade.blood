@@ -407,8 +407,9 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     let limited = false
     if left.len() > 0 { left = repair(dir, to, move left, mut repairs, mut offers, mut limited)? }
     let rules = if left.is_empty() { "" } else { release_rules("0.0.0", to)? }
+    let found = with_notes(with_offers(problems(left), offers), Note.parse_all(rules), Rename.parse_all(rules), locked_packages(dir)?)
     let result = Upgrade {
-        status: "passes", from: from.clone(), to: to.clone(), problems: with_notes(with_offers(problems(left), offers), Note.parse_all(rules), Rename.parse_all(rules), locked_packages(dir)?), repairs, rewritten,
+        status: "passes", from: from.clone(), to: to.clone(), problems: with_depths(dir, found)?, repairs, rewritten,
         next: "Review the changes with `git diff`, then commit them.", notes: notes(to),
         warnings: warnings_for(dir, from, to, files)?, tests_before: earlier.public_state(),
     }
@@ -667,9 +668,10 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
         for spot in spots(left[at].text, target.file) {
             if solved || spot.line > lines.len() { continue }
             let line = lines[spot.line - 1].clone()
+            let walked = is_walked(target, left[at].text)
             // Handing a value over costs nothing, so it is tried before copying it.
-            let candidates = move_candidates(line)
-            candidates.append_move(clone_candidates(line, spot.column))
+            let candidates = if walked { walked_candidates(original, line, target) } else { move_candidates(line) }
+            if !walked { candidates.append_move(clone_candidates(line, spot.column)) }
             for candidate in candidates {
                 if solved || spent >= REPAIR_CHECKS || tries >= REPAIR_TRIES { break }
                 try_text(dir, path, (original.clone(), with_line(original, spot.line, candidate)))?
@@ -684,7 +686,7 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
                 }
                 if improves(left, now, target, spot.line) {
                     std.sys.Stdio.eprintln("repaired ${target.file}:${spot.line}")
-                    let kind = if move_candidates(line).contains(candidate) { "move" } else { "clone" }
+                    let kind = if walked { "syntax" } else if move_candidates(line).contains(candidate) { "move" } else { "clone" }
                     repairs.push(Repair { file: target.file.clone(), line: spot.line, kind, before: line.trim(), after: candidate.trim() })
                     left = now
                     solved = true
@@ -704,9 +706,9 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     left
 }
 
-/// The first problem that a copy may solve, leaving out those in `skip` and in copies of Blood's packages.
+/// The first problem that a copy, or reading a path as text, may solve, leaving out those in `skip` and in copies of Blood's packages.
 pub fn next_to_copy(left: Vec<Complaint>, skip: Vec<Fault>, copies: Vec<str>) -> Option<u64> {
-    left.find_index({ c => may_need_clone(c.fault.code) && is_inside(c.fault.file) && !is_under(c.fault.file, copies) && !skip.contains(c.fault) })
+    left.find_index({ c => (may_need_clone(c.fault.code) || is_walked(c.fault, c.text)) && is_inside(c.fault.file) && !is_under(c.fault.file, copies) && !skip.contains(c.fault) })
 }
 
 /// Blood's own lists of names that moved or changed, from every release after `from`, up to `version`.
@@ -790,7 +792,7 @@ priv fn with_modern_line(text: str, number: u64) -> str {
 priv fn rename_in(c: Complaint, rules: Vec<Rename>) -> Option<Rename> {
     let offer = offered_rename(c.fault.message)
     if offer.is_some() { return offer }
-    let .Some(name) = c.lost_name() else { return .None }
+    let .Some(name) = c.lost_name() else { return renamed_call(c.fault, c.text) }
     rename_for(name, rules)
 }
 
@@ -800,6 +802,7 @@ struct Edit { file: str, before: str, after: str, names: Vec<str> }
 /// Whether the compiler can't find one of `names`, or says the file no longer parses.
 priv fn still_refused(c: Complaint, names: Vec<str>) -> bool {
     if c.fault.code == "syntax_error" { return true }
+    if renamed_call_failed(c.fault, c.text, names) { return true }
     let .Some(name) = c.lost_name() else { return false }
     names.any({ n => name == n || name.starts_with("$n.") })
 }
@@ -814,7 +817,7 @@ pub fn improves(before: Vec<Complaint>, after: Vec<Complaint>, target: Fault, li
     for c in after {
         let f = c.fault.clone()
         let known = before.any({ b => b.fault == f })
-        if !known && f.file == target.file && !may_need_clone(f.code) { return false }
+        if !known && f.file == target.file && !may_need_clone(f.code) && !is_walked(f, c.text) { return false }
     }
     true
 }
@@ -866,6 +869,16 @@ pub fn with_offers(all: Vec<Problem>, offers: Vec<Offer>) -> Vec<Problem> {
     out
 }
 
+/// `all` with what to do about a depth limit of `walk`, whose 0 has another meaning now.
+priv fn with_depths(dir: str, all: Vec<Problem>) -> Vec<Problem> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<Problem> = []
+    for p in all {
+        let text = if p.detail.contains("max_depth") && is_inside(p.file) { std.sys.Fs.read_text(std.path.join(dir, p.file))? } else { "" }
+        if depth_advice(p, text) is .Some(advice) { out.push(Problem { advice, ..p.clone() }) } else { out.push(p.clone()) }
+    }
+    out
+}
+
 pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
     let found: Vec<Problem> = []
     for c in complaints {
@@ -901,6 +914,9 @@ pub fn advice(f: Fault) -> str {
     }
     if code == "unbound_name" {
         return "The name was renamed or removed. Use the replacement in `message`. If it names none, search api-diff.txt beside the file in `notes`."
+    }
+    if (code == "type_mismatch" || code == "dot_call") && message.contains("`std.path.OsPath`") {
+        return "If this path comes from `walk`: since 0.0.26, `path`, `rel` and `name` of its entries are `std.path.OsPath`. Where the code needs text, add `.to_str_lossy()`: names from `Walk.next` are always valid text, so nothing is lost. Where it needs bytes, add `.view_of()`, which copies nothing.${see(["List files with `walk`"])}"
     }
     if code == "dot_call" && message.ends_with(" on `std.Vec<u8>`") && (message.contains("`.put_u8`") || message.contains("`.put_bytes`")) {
         return "0.0.26 replaced `std.bytes.Writer` with `Vec<u8>`. Write `w.put_u8(at, x)` as `w[at] = x`, and `w.put_bytes(at, xs)` as `w.copy_from_slice(at, xs, 0, xs.len())`.${see(["Build bytes with `Vec<u8>`"])}"

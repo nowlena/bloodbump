@@ -24,6 +24,7 @@ longer has a package it lists, or the compiler's code.
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
 | `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
 | `unbound_name` for `std.bytes.Writer` or `arrow.Int64Builder` and the like | [Build bytes with `Vec<u8>`](#build-bytes-with-vecu8) |
+| `type_mismatch` with `walk` | [List files with `walk`](#list-files-with-walk) |
 | `unbound_name` for `http.FetchRequest`, `http.Pool` and the like | [Send a request with the new HTTP client](#send-a-request-with-the-new-http-client) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
@@ -762,6 +763,77 @@ pub fn count(xs: [i64]) -> u64 {
 }
 
 test "an empty place counts" { assert count([1i64, 2i64]) == 3 }
+```
+
+## List files with `walk`
+
+Since 0.0.26, `walk.Options.new` takes paths instead of texts, and each entry's `path`, `rel` and `name` is a
+`std.path.OsPath`.
+
+```blood 0.0.25=pass 0.0.26=type_mismatch before=walk
+// file: package.blood
+Package {
+    name: "files"
+    version: "0.1.0"
+    deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }]
+}
+// file: files.blood
+namespace files
+
+pub fn sizes(root: str) -> Vec<(str, u64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let w = walk.Walk.new(walk.Options.new([root.clone()]))
+    let out: Vec<(str, u64)> = []
+    while w.next() is .Some(e) {
+        if e.name == "skip" { continue }
+        let st = std.sys.Fs.stat(e.path)?
+        out.push((e.path.clone(), st.len))
+    }
+    out
+}
+```
+
+**Best:** give the texts to `from_strs`, and add `.to_str_lossy()` where the code needs text. `Walk.next` leaves out
+names that aren't valid text, as it did before, so nothing is lost. Bloodbump does this for you.
+
+```blood 0.0.26=pass after=walk
+// file: package.blood
+Package {
+    name: "files"
+    version: "0.1.0"
+    deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }]
+}
+// file: files.blood
+namespace files
+
+pub fn sizes(root: str) -> Vec<(str, u64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let w = walk.Walk.new(walk.Options.from_strs([root.clone()]))
+    let out: Vec<(str, u64)> = []
+    while w.next() is .Some(e) {
+        if e.name.to_str_lossy() == "skip" { continue }
+        let st = std.sys.Fs.stat(e.path.to_str_lossy())?
+        out.push((e.path.to_str_lossy(), st.len))
+    }
+    out
+}
+```
+
+Where the code needs bytes, use `.view_of()`, which copies nothing.
+
+**`max_depth` needs care.** It is an `Option<u64>` now. Before, 0 meant no limit. `.Some(0)` compiles and finds
+nothing inside a folder, so write `.None` for the old 0, and `.Some(n)` for any other number:
+
+```blood 0.0.25=pass 0.0.26=type_mismatch
+namespace files
+// package.blood: deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }]
+
+pub fn limit(mut opts: walk.Options, only_top: bool) { opts.max_depth = if only_top { 1 } else { 0 } }
+```
+
+```blood 0.0.26=pass
+namespace files
+// package.blood: deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }]
+
+pub fn limit(mut opts: walk.Options, only_top: bool) { opts.max_depth = if only_top { .Some(1) } else { .None } }
 ```
 
 ## A package that Blood deleted

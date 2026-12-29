@@ -40,3 +40,13 @@ test "a method gets the new name that Blood gives it, on a value too" {
     assert renamed_method(Fault { message: "no method `.to_param` on `std.Uuid`", ..f.clone() }, rules, []).is_none()
     assert renamed_method(Fault { message: "no method `.to_text` on `my.Uuid`", ..f.clone() }, rules, []).is_none()
 }
+
+test "texts go to the function that takes them, unless Blood refuses that too" {
+    let f = Fault { code: "type_mismatch", message: "expected another type, found `str`", owner: "", file: "a.blood", line: 3 }
+    let old = "  --> a.blood:3:9\n   |\n3 | let o = walk.Options.new([root])"
+    assert renamed_call(f, old) is .Some(r) && r.to == "walk.Options.from_strs"
+    assert renamed_call(f, old.replace("walk.", "my.walk.")).is_none()
+    assert renamed_call(Fault { code: "call_aliases", ..f.clone() }, old).is_none()
+    let new = old.replace("Options.new", "Options.from_strs")
+    assert renamed_call_failed(f, new, ["walk.Options.from_strs"]) && !renamed_call_failed(f, new, []) && !renamed_call_failed(f, old, ["walk.Options.from_strs"])
+}

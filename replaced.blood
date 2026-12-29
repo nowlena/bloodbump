@@ -59,3 +59,18 @@ pub fn renamed_method(f: Fault, rules: Vec<Rename>, notes: Vec<Note>) -> Option<
     }
     .None
 }
+
+/// The function that takes texts, where 0.0.26 refuses them because `walk.Options.new` takes paths now.
+///
+/// Someone can also use the new one wrongly, so this must be put back if the compiler still refuses the line.
+pub fn renamed_call(f: Fault, detail: str) -> Option<Rename> {
+    let refused = f.code == "type_mismatch" || f.code == "convention_mismatch"
+    let rule = Rename { from: "walk.Options.new", to: "walk.Options.from_strs" }
+    if refused && names_whole(only_code(shown_line(detail)), rule.from) { .Some(rule) } else { .None }
+}
+
+/// Whether Blood still refuses a line where `renamed_call` put one of `names`.
+pub fn renamed_call_failed(f: Fault, detail: str, names: Vec<str>) -> bool {
+    let call = "walk.Options.from_strs"
+    names.contains(call) && (f.code == "type_mismatch" || f.code == "convention_mismatch") && names_whole(only_code(shown_line(detail)), call)
+}

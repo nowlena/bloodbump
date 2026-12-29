@@ -1,0 +1,54 @@
+namespace bloodbump
+
+/// The parts of a `walk.Entry` that were texts until 0.0.26 and are `std.path.OsPath` now.
+priv fn walked_parts() -> Vec<str> { [".path", ".rel", ".name"] }
+
+/// Whether a line may be refused because it uses a path from `walk` as the text it was before.
+pub fn is_walked(f: Fault, detail: str) -> bool {
+    if f.code != "type_mismatch" && !(f.code == "dot_call" && f.message.ends_with(" on `std.path.OsPath`")) { return false }
+    let code = only_code(shown_line(detail))
+    walked_parts().any({ p => !places_of(code, p).is_empty() })
+}
+
+/// Versions of `line` that read one path from `walk` as text or as bytes, best first.
+///
+/// `Walk.next` leaves out names that aren't valid text, so nothing is lost. `next_raw` keeps them, so a file with
+/// that gets none.
+pub fn walked_candidates(text: str, line: str, f: Fault) -> Vec<str> {
+    let all = only_code(text)
+    if !names_whole(all, "walk.") || all.contains("next_raw") { return [] }
+    let code = only_code(line)
+    let calls: Vec<str> = if f.message.starts_with("expected `[u8]`") { [".view_of()"] } else { [".to_str_lossy()"] }
+    let found: Vec<str> = []
+    for part in walked_parts() {
+        for at in places_of(code, part) {
+            let end = at + part.len()
+            // The text is a new value already, so a copy of the path isn't needed.
+            let rest = if holds(code, end, ".clone()") { end + 8 } else { end }
+            for call in calls { found.push("${line[..end]}$call${line[rest..]}") }
+        }
+    }
+    found
+}
+
+/// Where `code` reads the field `part` whole, and doesn't set it.
+priv fn places_of(code: str, part: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(code, part, from) catch { std.NotFound => return found }
+        from = at + part.len()
+        let whole = from >= code.len() || !(is_word(code.byte(from)) || code.byte(from) == '(')
+        let read = at > 0 && (is_word(code.byte(at - 1)) || code.byte(at - 1) == ')' || code.byte(at - 1) == ']')
+        let set = holds(code, from, " = ") || holds(code, from, " += ")
+        if whole && read && !set { found.push(at) }
+    }
+}
+
+/// What to do about a depth limit of `walk`, or none when `p` is about something else. `text` is the file's text.
+///
+/// 0 used to mean no limit. Written as the compiler asks, `.Some(0)` compiles and finds nothing.
+pub fn depth_advice(p: Problem, text: str) -> Option<str> {
+    if p.code != "type_mismatch" || !names_whole(only_code(shown_line(p.detail)).replace(".", " "), "max_depth") || !names_whole(only_code(text), "walk.") { return .None }
+    .Some("Since 0.0.26, `max_depth` of `walk.Options` is an `Option<u64>`, and 0 has another meaning. Write `.None` where the old code gives 0, which meant no limit. Don't write `.Some(0)` for it: that compiles and finds nothing inside a folder. Write any other number `n` as `.Some(n)`.${see(["List files with `walk`"])}")
+}
