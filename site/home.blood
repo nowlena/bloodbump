@@ -20,6 +20,10 @@ pub fn home(files: Files, r: Release) -> web.Document {
                 copy_box("Tell your coding agent", PROMPT, mut v)
                 copy_box("Or install it yourself", INSTALL, mut v)
             }
+            v.p { v =>
+                v.class("wrap after")
+                rich("Then run `bloodbump upgrade` in your project's top folder. It runs on Linux and macOS (Apple silicon), and needs Blood, Git and curl.", mut v)
+            }
         }
         v.section { v =>
             v.class("wrap")

@@ -91,6 +91,7 @@ section.notes { padding-top: 0; }
 .copy-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 12px 20px; border-radius: var(--round); background: var(--black); }
 section.tight .copy-box { background: var(--raised); }
 .copy-box code { min-width: 0; font-size: 0.94rem; line-height: 1.5; overflow-wrap: anywhere; }
+.band > .after { padding-block: 0 64px; margin-top: -32px; color: var(--quiet); }
 .url, .key { color: var(--pulse-light); }
 .string { color: var(--green); }
 .number { color: var(--amber); }
@@ -181,6 +182,7 @@ footer a:not(:hover) { color: var(--bone); }
   nav { gap: 0 14px; font-size: 0.94rem; font-stretch: 75%; letter-spacing: -0.02em; }
   .split { grid-template-columns: minmax(0, 1fr); }
   section.wrap, .band > .wrap { padding-block: 48px; }
+  .band > .after { padding-block: 0 48px; margin-top: -20px; }
   .notes .split { padding-top: 48px; }
   .counts li { grid-template-columns: minmax(0, 1fr); }
   .hero { padding-block: 24px 0; }
