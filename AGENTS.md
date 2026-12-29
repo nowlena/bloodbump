@@ -53,6 +53,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `scripts/install.sh` | What people run to install the program |
 | `scripts/package.sh` | Builds the program for one system; the release job runs it |
 | `scripts/smoke.sh` | Upgrades a small broken project from start to finish |
+| `scripts/deploy-site.sh` | Builds the website and puts it on bloodbump.com, with Wrangler. Deploy only when asked to. `--dry-run` uploads nothing |
 | `scripts/stay-current.sh` | Upgrades this repository with its own tool |
 
 ## Commits

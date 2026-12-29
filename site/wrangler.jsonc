@@ -1,6 +1,11 @@
 {
-  // Cloudflare serves site/dist as plain files.
+  // Cloudflare serves site/dist as plain files. scripts/deploy-site.sh builds and uploads them.
   "name": "bloodbump",
   "compatibility_date": "2026-12-28",
-  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" },
+  // The first deploy makes the DNS record and the certificate.
+  "routes": [{ "pattern": "bloodbump.com", "custom_domain": true }],
+  // No second address for the same pages.
+  "workers_dev": false,
+  "preview_urls": false
 }
