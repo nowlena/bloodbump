@@ -63,12 +63,13 @@ pub fn blood_0_0_26() -> Release {
         still_work: 154, broke: 61, already_broken: 41, not_judged: 9, fixed_by_rewrite: 2,
         causes: [
             Cause {
-                name: "Names that moved or are gone", projects: 22, fixed: 10,
-                why: "Terminal colors, window sizes, byte writers and others have new names, and many now live in a package of their own. Bloodbump renames them, then declares that package too. It also takes out packages that are gone for good.",
+                name: "Names that moved or are gone", projects: 22, fixed: 13,
+                why: "Terminal colors, window sizes, byte writers and others have new names, and many now live in a package of their own. Bloodbump renames them, then declares that package too. It also takes out packages that are gone for good, and moves code from a removed type such as std.bytes.Writer to the one that replaced it.",
                 fix: "Use the new name, and declare its package",
                 examples: [
                     Example { title: "A window size", before: "initial_size: ui.app.Size { w: 1180.0, h: 740.0 }", after: "initial_size: ui.Size { w: 1180.0, h: 740.0 }" },
                     Example { title: "A terminal color", before: "tui.Color", after: "ui.tokens.PackedColor" },
+                    Example { title: "A buffer of bytes", before: "let w = std.bytes.Writer.new()\nw.push_u8(7)", after: "let w = Vec.new<u8>()\nw.push(7)" },
                 ],
             },
             Cause {
@@ -104,8 +105,8 @@ pub fn blood_0_0_26() -> Release {
                 ],
             },
             Cause {
-                name: "Everything else", projects: 6, fixed: 1,
-                why: "Two projects call walk.Options.new, which now takes paths instead of text: use walk.Options.from_strs. The rest are one project each: arguments that overlap, a view that outlives its value, which Bloodbump fixes with std.Storable, a reserved export name, and a package that needs permissions.",
+                name: "Everything else", projects: 6, fixed: 2,
+                why: "Two projects list files with walk, which now gives paths instead of text. Bloodbump converts them where the code needs text. A max_depth of 0 needs care: write .None, because .Some(0) compiles and finds nothing inside a folder. The rest are one project each: arguments that overlap, a view that outlives its value, which Bloodbump fixes with std.Storable, a reserved export name, and a package that needs permissions.",
                 fix: "Follow the compiler's message",
                 examples: [],
             },
