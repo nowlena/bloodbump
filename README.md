@@ -33,9 +33,10 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
    checksums. Leave changelogs and other history alone, and recreate lock files with the tool that made them.
 7. Act on every entry in `warnings`, whatever the `status`. That code compiles and can work differently on the
    new version. Keep the list: later runs leave out lines that were edited since.
-8. Read the full `git diff` before committing. `repairs` lists only the edits this tool made in the latest
-   run, and `rewritten` counts the lines that `blood rewrite` changed before them. Look first at repairs whose
-   `kind` is `clone`: each copies data, which matters in code that runs often.
+8. Read the full `git diff` before committing, and any new file that `git status` shows. `repairs` lists
+   only the edits this tool made in the latest run, and `rewritten` counts the lines that `blood rewrite`
+   changed before them. Look first at repairs whose `kind` is `clone`: each copies data, which matters in
+   code that runs often.
 
 [`PATTERNS.md`](PATTERNS.md) shows the best fix for each kind of problem, with code that was run on both versions.
 
@@ -60,8 +61,8 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
 ```json
 {
   "status": "needs_edits",
-  "from": "0.0.24",
-  "to": "0.0.25",
+  "from": "0.0.23",
+  "to": "0.0.26",
   "next": "Fix each entry in `problems` using its `advice`, then run the same command again. ...",
   "update": "",
   "warnings": [{
@@ -87,13 +88,13 @@ Bad command-line options also exit with 2, and print plain text on stderr instea
   "tests": "not_run",
   "tests_before": "passed",
   "test_output": "",
-  "notes": "~/.blood/toolchains/v0.0.25/share/migrations/UPGRADE.md",
-  "pins": [{ "file": ".github/workflows/ci.yml", "line": 17, "text": "BLOOD_VERSION: \"0.0.24\"" }],
+  "notes": "~/.blood/toolchains/v0.0.26/share/migrations/UPGRADE.md",
+  "pins": [{ "file": ".github/workflows/ci.yml", "line": 17, "text": "BLOOD_VERSION: \"0.0.23\"" }],
   "packages": [],
   "release": {
-    "commit": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
-    "build": "blood 0.0.25 (store vintage #e480e909)",
-    "files": [{ "name": "blood-0.0.25-linux-x86_64.tar.gz", "sha256": "0c5e9087..." }]
+    "commit": "5e39bf1df33b6f948a10ad29dc8060682bf0233d",
+    "build": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+    "files": [{ "name": "blood-0.0.26-linux-x86_64.tar.gz", "sha256": "48d85595..." }]
   }
 }
 ```
