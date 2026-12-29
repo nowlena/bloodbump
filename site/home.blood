@@ -23,8 +23,8 @@ pub fn home(files: Files, r: Release) -> web.Document {
         }
         v.section { v =>
             v.class("wrap")
-            v.h2 { v => v.text("Tested on 474,950 lines of real code") }
-            paragraph("Two well-known Blood projects, upgraded from start to finish. Each page shows what was repaired and what was left.", mut v)
+            v.h2 { v => v.text("Tested on 492,586 lines of real code") }
+            paragraph("Four of Anomaly's own Blood projects, upgraded from start to finish. Each page shows what was repaired and what was left.", mut v)
             cards("h3", mut v)
         }
         v.section { v =>

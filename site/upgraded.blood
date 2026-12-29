@@ -34,10 +34,10 @@ pub struct Upgraded {
 @derive(Eq, Show)
 pub struct Repaired { pub name: str, pub lines: u64, pub why: str, pub example: Example }
 
-pub fn Upgraded.path(u: Upgraded) -> str { "/examples/${std.text.ascii_lower_str(u.name)}/" }
+pub fn Upgraded.path(u: Upgraded) -> str { "/examples/${std.text.ascii_lower_str(u.name).replace(" ", "-")}/" }
 
 /// Every example, the one with the most to show first.
-pub fn examples() -> Vec<Upgraded> { [bloodshot(), blood_web()] }
+pub fn examples() -> Vec<Upgraded> { [bloodshot(), blood_web(), bpack(), blood_watch()] }
 
 const NEW_COMMIT: str = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
 const OLD_COMMIT: str = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
@@ -132,7 +132,7 @@ pub fn blood_web() -> Upgraded {
             Example { title: "examples/counter/counter.blood, line 106", before: "pub fn root(flag: u32) -> u32 {\n    if flag == 0x4257_4f50u32 {\n        let empty: [u8; 1] = ['0']\n        let scratch: [u8; 64] = [0u8; 64]\n        let h = bw_open(empty)\n        let _ = bw_mount(h, mut scratch)\n        let _ = bw_resume(h, mut scratch)\n        let _ = bw_event(h, 0u32, empty, mut scratch)\n        let _ = bw_flush(h, mut scratch)\n        let _ = bw_close(h)\n    }\n    0x4257_4f50u32\n}", after: "pub fn root(flag: u32) -> u32 {\n    let _ = flag\n    0x4257_4f50u32\n}" },
             Example { title: "examples/blood-lang/app/main.blood, line 269", before: "pub fn root(flag: u32) -> u32 {\n    if flag == 0x4257_4f50u32 {\n        let empty: [u8; 1] = [0u8]\n        let scratch: [u8; 256] = [0u8; 256]\n        let h = bw_open_entry(empty, empty)\n        let _ = bw_mount(h, mut scratch)\n        let _ = bw_resume(h, mut scratch)\n        let _ = bw_event(h, 0u32, empty, mut scratch)\n        let _ = bw_notify(h, 5u32, 1u32, empty, mut scratch)\n        let _ = bw_flush(h, mut scratch)\n        let _ = bw_close(h)\n    }\n    0x4257_4f50u32\n}", after: "pub fn root(flag: u32) -> u32 {\n    let _ = flag\n    0x4257_4f50u32\n}" },
         ],
-        settings_why: "Bloodbump lists 24 lines, with the new commit and checksums. 16 are in 4 scripts and settings, and these choose the version. In ci.yml, paths and cache names hold it too and change with them. The others are comments, docs, a fallback text, and a test about an old changelog that should stay as it is.",
+        settings_why: "Bloodbump lists 25 lines, with the new commit and checksums. 16 are in 4 scripts and settings, and these choose the version. In ci.yml, paths and cache names hold it too and change with them. The others are comments, docs, a fallback text, and a test about an old changelog that should stay as it is.",
         settings: [
             Example {
                 title: ".github/workflows/ci.yml, lines 24 and 25",
@@ -143,6 +143,62 @@ pub fn blood_web() -> Upgraded {
                 title: "scripts/build-windows.ps1, lines 24 and 26",
                 before: "$$BloodVersion = '0.0.23'\n$$BloodZipSha256 = '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc'",
                 after: "$$BloodVersion = '0.0.26'\n$$BloodZipSha256 = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'",
+            },
+        ],
+    }
+}
+
+pub fn bpack() -> Upgraded {
+    Upgraded {
+        name: "bpack", repo: "https://github.com/anomalyco/bpack",
+        commit: "1b916d47e8befbac98a46b037a7fa7971597f119", checked_on: "2026-12-29",
+        about: "Anomaly's builder of container images from Dockerfiles", lines: "4,517", from: "0.0.19", to: "0.0.26",
+        summary: "It moves up seven releases at once without a change to its code. Its build script needs one more of Blood's packages, and Bloodbump names it before anything is changed.",
+        repaired: 0, by_hand: 0, highlight: ("7", "releases in one move"),
+        steps: [
+            "Run `./build.sh --deps-only`, bpack's own command that copies the Blood packages it uses. Then run `bloodbump upgrade`. It stops before changing anything, lists each place that names the old version, and says that 0.0.26 also needs `pkg/html`.",
+            "Update the settings shown below, with `pkg/html` added to the list in `build.sh`, and run `./build.sh --deps-only` again.",
+            "Run `bloodbump upgrade --from 0.0.26 --to 0.0.26`. It compiles, and there is nothing to edit.",
+            "Run bpack's own tests, then commit.",
+        ],
+        repairs_why: "", repairs: [], left_why: "", left: [],
+        settings_why: "The old version is on 16 lines of 6 files. These are the ones that `build.sh` and the checks on GitHub use. `thorn.js` holds the version and the list of packages too, and `thorn.lock` is the lock file of Thorn, which builds bpack for people who install it. The source checksum is of the archive that `build.sh` downloads.",
+        settings: [
+            Example { title: "workspace.blood", before: "toolchain: \"0.0.19\"", after: "toolchain: \"0.0.26\"" },
+            Example {
+                title: "build.sh, lines 7, 8 and 10",
+                before: "BLOOD_VERSION=0.0.19\nBLOOD_SRC_SHA256=3e63ea13f5e72df13263e733975a7276aa9685b774a0806da41d4df758cc7859\nPKGS=\"pkg/http pkg/tls pkg/tar pkg/schedule pkg/verify\"",
+                after: "BLOOD_VERSION=0.0.26\nBLOOD_SRC_SHA256=9f8c3d6cc20dab58c10172449c97c37328db9f6a08522da2ee43ab48b96d862b\nPKGS=\"pkg/http pkg/tls pkg/tar pkg/schedule pkg/verify pkg/html\"",
+            },
+            Example {
+                title: ".github/workflows/ci.yml, lines 17 and 18",
+                before: "BLOOD_VERSION: \"0.0.19\"\nBLOOD_ARCHIVE_SHA256: \"1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8\"",
+                after: "BLOOD_VERSION: \"0.0.26\"\nBLOOD_ARCHIVE_SHA256: \"48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6\"",
+            },
+        ],
+    }
+}
+
+pub fn blood_watch() -> Upgraded {
+    Upgraded {
+        name: "Blood Watch", repo: "https://github.com/anomalyco/blood-watch",
+        commit: "405932fd8ca80c6b254bff035e17442fb6856058", checked_on: "2026-12-29",
+        about: "Anomaly's tracker of public Blood projects", lines: "13,119", from: "0.0.22", to: "0.0.26",
+        summary: "One command moves it, with no code to edit. Bloodbump then points at the one line that compiles as before and now does something else.",
+        repaired: 0, by_hand: 0, highlight: ("1", "line to double-check"),
+        steps: [
+            "Run `bloodbump upgrade`. The project compiles on both versions. Bloodbump moves `workspace.blood` and `package.lock` to 0.0.26.",
+            "Read the one line it warns about: `p.skip_value()?` in `core/decode.blood`, line 81. Since 0.0.26 this also refuses broken JSON such as `[{}x]`. The `?` already passes that error on, so the line can stay as it is.",
+            "Update the settings shown below.",
+            "Run the project's own tests, then commit.",
+        ],
+        repairs_why: "", repairs: [], left_why: "", left: [],
+        settings_why: "Bloodbump lists 8 more lines with the old version. These three choose what the checks on GitHub download. Two in the README say which version it needs. The other three are a comment and two tests about old releases, which should stay as they are.",
+        settings: [
+            Example {
+                title: ".github/workflows/ci.yml, lines 17 to 19",
+                before: "BLOOD_VERSION: \"0.0.22\"\nBLOOD_LINUX_X64_SHA256: \"f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b\"\nBLOOD_WINDOWS_X64_SHA256: \"52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff\"",
+                after: "BLOOD_VERSION: \"0.0.26\"\nBLOOD_LINUX_X64_SHA256: \"48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6\"\nBLOOD_WINDOWS_X64_SHA256: \"99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb\"",
             },
         ],
     }
@@ -177,7 +233,7 @@ pub fn cards(heading: str, mut v: web.View<web.NoMsg>) {
                 v.ul { v =>
                     v.role("list")
                     fact(u.highlight.0, "good", " ${u.highlight.1}", mut v)
-                    fact("${u.by_hand}", "todo", " left to edit", mut v)
+                    fact("${u.by_hand}", if u.by_hand == 0 { "good" } else { "todo" }, " left to edit", mut v)
                 }
                 v.p { v => v.a(u.path()) { v => v.class("more"); v.text("See how ${u.name} moves") } }
             }
@@ -257,7 +313,7 @@ pub fn example_page(files: Files, u: Upgraded) -> web.Document {
                 v.class("wrap split")
                 v.div { v =>
                     v.h2 { v => v.text("Settings to change") }
-                    paragraph(u.settings_why, mut v)
+                    v.p { v => rich(u.settings_why, mut v) }
                 }
                 v.div { v => for e in u.settings { change(e, mut v) } }
             }
