@@ -116,7 +116,9 @@ priv fn uses(files: Vec<(str, str)>, names: Vec<str>, beside: str, skip: Vec<Pin
         let number: u64 = 0
         for line in code.lines() {
             number += 1
-            if !names.any({ n => names_whole(line, n) }) { continue }
+            // `std.json.skip_value(` is a function of the package, not the method of one of its types.
+            let rest = if beside.is_empty() { line.clone() } else { line.replace("$beside${names[0][1..]}", "") }
+            if !names.any({ n => names_whole(rest, n) }) { continue }
             let place = Pin { file: file.clone(), line: number, text: lines[number - 1].trim() }
             if !skip.contains(place) { found.push(place) }
         }

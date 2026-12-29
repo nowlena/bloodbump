@@ -301,7 +301,11 @@ priv fn warnings_for(dir: str, from: str, to: str, before: Vec<(str, str)>) -> V
         }
         return found
     }
-    for w in silent_changes(before, from, to, Note.parse_all(release_rules(from, to)?)) {
+    // A project can have a package of its own with the name of one of Blood's.
+    let own: Vec<str> = []
+    for (file, text) in project_files(dir)? { if base_name(file) == "package.blood" { own.push(field_of(text, "name")) } }
+    let notes = Note.parse_all(release_rules(from, to)?).filter({ n => !own.contains(package_of(n.symbol)) })
+    for w in silent_changes(before, from, to, notes) {
         found.push(Warning { message: w.message.clone(), places: [as_it_is_now(p, before, now) for p in w.places] })
     }
     found

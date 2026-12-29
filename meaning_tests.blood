@@ -130,3 +130,11 @@ test "a call on a type is not taken for a method of the same name" {
     assert [p.line for p in found[0].places] == [3, 4, 5]
     assert found[0].message.contains("`kv.SstBuilder.with_capacity`, `kv.SstBuilder.open`")
 }
+
+test "a function of a package is not the method of one of its types" {
+    let notes: Vec<Note> = [Note { symbol: "std.json.Pull.skip_value", message: "now fails with std.json.Bad on fused tokens" }]
+    let free = ("a.blood", "namespace a\nfn f(t: str) { std.json.skip_value(t) }")
+    let method = ("b.blood", "namespace b\nfn f(mut p: std.json.Pull) { p.skip_value() }")
+    let found = silent_changes([free, method], "0.0.25", "0.0.26", notes)
+    assert found.len() == 1 && found[0].places.len() == 1 && found[0].places[0].file == "b.blood"
+}
