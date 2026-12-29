@@ -216,7 +216,7 @@ pub fn io_reason(path: str, kind: std.sys.IoKind) -> str {
 pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
     let moving = from != to
-    if moving && is_newer(from, to) { fail Refusal { why: "$to is older than $from." } }
+    if moving && is_newer(from, to) { fail Refusal { why: "$to is older than $from, and Bloodbump only moves to newer versions. Pass `--to` with a version after $from, if there is one." } }
     put_back(dir)?
     if moving && !choices.allow_dirty { require_clean(dir)? }
     let start = snapshot(dir)?
