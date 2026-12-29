@@ -195,8 +195,15 @@ nothing about you or the project. Bloodbump never updates itself, and carries on
 
 ## Install
 
-There are no releases yet, so build it from a checkout. You need Linux or macOS, Git, curl, Blood on
-`PATH` and Clang 16 or newer. Only Linux is tested.
+```sh
+curl -fsSL https://bloodbump.com/install.sh | sh
+```
+
+This puts the program in `~/.local/bin`, after checking it against its published checksum. It runs on Linux (x86-64
+and arm64, glibc 2.28 or newer) and macOS (Apple silicon), and needs Blood, Git and curl. Running a project's tests
+also needs Clang 16 or newer.
+
+To build it from a checkout instead, with Clang 16 or newer:
 
 ```sh
 blood pkg fetch
