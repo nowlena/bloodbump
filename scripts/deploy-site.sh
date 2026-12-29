@@ -25,4 +25,7 @@ rm -rf site/dist
 ./build-site
 
 cd site
-WRANGLER_SEND_METRICS=false npx --yes wrangler@4.177.0 deploy "$@"
+export WRANGLER_SEND_METRICS=false
+npx --yes wrangler@4.177.0 deploy "$@"
+# www.bloodbump.com only forwards to the site.
+npx --yes wrangler@4.177.0 deploy --config www/wrangler.jsonc "$@"

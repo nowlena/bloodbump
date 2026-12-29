@@ -49,6 +49,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `site/release.blood` | What each release broke, as shown on the site. Keep it the same as `reports/` |
 | `site/upgraded.blood` | Example upgrades of named projects. Every figure and line of code comes from a real run |
 | `site/pages.blood`, `site/home.blood`, `site/layout.blood` | The pages of bloodbump.com, and `/llms.txt` |
+| `site/www/` | Forwards www.bloodbump.com to bloodbump.com |
 | `site/vendor/` | blood-web's copy script, from the commit in `site/package.blood`. Change both together |
 | `.github/ISSUE_TEMPLATE/problem.yml` | The form for reporting a problem. Its headings are also in `README.md` and `report_steps` in `site/pages.blood` |
 | `scripts/install.sh` | What people run to install the program |

@@ -1,0 +1,9 @@
+{
+  // Sends www.bloodbump.com to the same page on bloodbump.com. scripts/deploy-site.sh uploads it.
+  "name": "bloodbump-www",
+  "main": "forward.js",
+  "compatibility_date": "2026-12-28",
+  "routes": [{ "pattern": "www.bloodbump.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
