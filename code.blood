@@ -116,6 +116,36 @@ priv fn names_whole(code: str, name: str) -> bool {
     }
 }
 
+/// Whether every `call` on `line` is a function of a package, as `.decode(` is in `image.decode(bytes)`.
+///
+/// A value is named somewhere in `code` without a dot after it: a parameter, a `let` or the start of a closure.
+/// A package never is.
+pub fn is_only_function(code: str, line: str, call: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(line, call, from) catch { std.NotFound => return true }
+        let start = at
+        while start > 0 && (is_word(line.byte(start - 1)) || line.byte(start - 1) == '.') { start -= 1 }
+        let owner = line[start..at].clone()
+        let first = owner.split(".")[0].clone()
+        if first.is_empty() || std.text.ascii_lower_str(owner) != owner || is_value(code, first) { return false }
+        from = at + call.len()
+    }
+}
+
+/// Whether `name` is used in `code` as something other than the start of a longer name.
+priv fn is_value(code: str, name: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(code, name, from) catch { std.NotFound => return false }
+        let end = at + name.len()
+        from = end
+        let whole = (at == 0 || !(is_word(code.byte(at - 1)) || code.byte(at - 1) == '.')) && (end == code.len() || !is_word(code.byte(end)))
+        let is_namespace = at >= 10 && holds(code, at - 10, "namespace ")
+        if whole && !is_namespace && (end == code.len() || code.byte(end) != '.') { return true }
+    }
+}
+
 /// Whether the dot at `dot` follows a type, as in `Vec.new()` and `Vec<u8>.new()`.
 priv fn is_type_before(code: str, dot: u64) -> bool {
     if dot > 0 && code.byte(dot - 1) == '>' { return true }

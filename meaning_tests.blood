@@ -124,7 +124,7 @@ test "only notes about what code does are passed on" {
 
 test "a call on a type is not taken for a method of the same name" {
     let notes: Vec<Note> = [Note { symbol: "kv.SstBuilder.with_capacity", message: "now writes v4" }, Note { symbol: "kv.SstBuilder.open", message: "now writes v4" }]
-    let code = "let a = Vec.with_capacity(kv.size())\nlet b = Vec<u8>.with_capacity(1)\nlet c = kv.SstBuilder.with_capacity(1)\nx.open(1)\nALL.open(2)"
+    let code = "fn f(x: X) { let a = Vec.with_capacity(kv.size())\nlet b = Vec<u8>.with_capacity(1)\nlet c = kv.SstBuilder.with_capacity(1)\nx.open(1)\nALL.open(2)"
     let found = silent_changes([("a.blood", code)], "0.0.25", "0.0.26", notes)
     assert found.len() == 1
     assert [p.line for p in found[0].places] == [3, 4, 5]
@@ -137,4 +137,23 @@ test "a function of a package is not the method of one of its types" {
     let method = ("b.blood", "namespace b\nfn f(mut p: std.json.Pull) { p.skip_value() }")
     let found = silent_changes([free, method], "0.0.25", "0.0.26", notes)
     assert found.len() == 1 && found[0].places.len() == 1 && found[0].places[0].file == "b.blood"
+}
+
+test "a note about a type that names its methods lists only their calls" {
+    let note = Note { symbol: "std.json.Pull", message: "read_raw, decode, and skip_value now fail with std.json.Bad on fused tokens" }
+    assert methods_named(note) == ["std.json.Pull.read_raw", "std.json.Pull.decode", "std.json.Pull.skip_value"]
+    let code = "namespace a\nfn next(mut p: std.json.Pull) { p.next_key() }\nfn skip(mut p: std.json.Pull) { p.skip_value() }\nfn raw(mut p: std.json.Pull) -> str { p.read_raw() }"
+    let found = silent_changes([("a.blood", code)], "0.0.25", "0.0.26", [note])
+    assert found.len() == 1 && [p.line for p in found[0].places] == [3, 4]
+    // These are sentences, not names.
+    for message in ["missing schema objects (tables, columns, indexes) now fail with sql.Error.Usage", "keys and values now fail with a.Bad", "layout and .new are unchanged; now writes v4"] {
+        assert methods_named(Note { symbol: "a.B", message: message.clone() }).is_empty()
+    }
+}
+
+test "a function of a package is not taken for a method with the same name" {
+    let note = Note { symbol: "std.json.Pull", message: "read_raw, decode, and skip_value now fail with std.json.Bad on fused trailing tokens" }
+    let code = "namespace a\nfn f(mut p: std.json.Pull, state: State) {\n    let mail = letter.decode(raw)\n    let one = std.json.decode(raw)\n    let two = p.decode(raw)\n    let three = state.pull.decode(raw)\n    let four = open(raw).decode(raw)\n}"
+    let found = silent_changes([("a.blood", code)], "0.0.25", "0.0.26", [note])
+    assert found.len() == 1 && [p.line for p in found[0].places] == [5, 6, 7]
 }
