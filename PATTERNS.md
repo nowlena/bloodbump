@@ -296,6 +296,46 @@ pub fn read<T: Quick + std.Storable>(n: u64) -> T {
 }
 ```
 
+## Keep a generic value
+
+A value whose type is a parameter might be borrowed, so 0.0.26 refuses to keep one that a closure made.
+
+```blood 0.0.25=pass 0.0.26=view_escapes before=kept
+namespace rows
+
+pub trait Row { fn read(id: u64) -> Self }
+
+priv fn timed(work: () -> u64 from { work }) -> u64 { work() }
+
+pub fn load<R: Row>(id: u64) -> Option<R> {
+    let row: Option<R> = .None
+    let _ = timed({ =>
+        row = .Some(Row.read<R>(id))
+        1
+    })
+    row
+}
+```
+
+**Best:** require `std.Storable`, which says that the value is owned. Nothing is copied.
+
+```blood 0.0.25=pass 0.0.26=pass after=kept
+namespace rows
+
+pub trait Row { fn read(id: u64) -> Self }
+
+priv fn timed(work: () -> u64 from { work }) -> u64 { work() }
+
+pub fn load<R: Row + std.Storable>(id: u64) -> Option<R> {
+    let row: Option<R> = .None
+    let _ = timed({ =>
+        row = .Some(Row.read<R>(id))
+        1
+    })
+    row
+}
+```
+
 ## Use a package that another one brought in
 
 Since 0.0.26, a package must list every package that its code names. Here `app` uses `units`, which only

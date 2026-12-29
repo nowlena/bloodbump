@@ -115,11 +115,12 @@ priv fn Undo.write(mut u: Undo, dir: str, file: str, text: str) needs { std.sys.
     try_texts(dir, all)?
 }
 
-/// Requires `std.Storable` where 0.0.26 refuses `mut` on a generic value because the value might be borrowed.
+/// Requires `std.Storable` where 0.0.26 refuses with `code` because a generic value might be borrowed.
 ///
+/// It refuses `mut` on such a value, and keeping one past the call. The bound copies nothing.
 /// Callers then need the bound too, so each change is followed until the compiler has nothing new to say.
 /// If that never happens, every file is put back.
-priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
+priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: str, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start
     let at: u64 = 0
@@ -129,7 +130,7 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, copies
         at += 1
         // Code can lack the bound without using `mut`, because something it calls now asks for it.
         let asked = lacks_storable(target)
-        if (target.code != "cannot_mutate_immutable_borrow" && asked.is_none()) || !is_inside(target.file) || is_under(target.file, copies) { continue }
+        if (target.code != code && asked.is_none()) || !is_inside(target.file) || is_under(target.file, copies) { continue }
         let text = std.sys.Fs.read_text(std.path.join(dir, target.file))?
         let solved = false
         for s in signatures_around(text, target.line) {

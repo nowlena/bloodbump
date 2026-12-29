@@ -593,7 +593,8 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     if repairs.len() > declared { left = rename(dir, version, left, copies, mut repairs)? }
     // Blood reads what a program does only after it has found every package.
     left = name_program(dir, version, move left, mut repairs)?
-    left = require_owned(dir, version, move left, copies, mut repairs)?
+    left = require_owned(dir, version, move left, "cannot_mutate_immutable_borrow", copies, mut repairs)?
+    left = require_owned(dir, version, move left, "view_escapes", copies, mut repairs)?
     let spent: u64 = 0
     let tries: u64 = 0
     let at: u64 = 0
@@ -808,7 +809,7 @@ pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
 pub fn advice(f: Fault) -> str {
     let (code, message) = (f.code.clone(), f.message.clone())
     if may_need_clone(code) || code == "live_view" {
-        return "An owned part is taken from a value that is only borrowed. Copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`."
+        return "An owned part is taken from a value that is only borrowed. If its type is a type parameter, add the bound `std.Storable` to that, as in `<T: Trait + std.Storable>`. Otherwise copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`."
     }
     if code == "non_exhaustive_match" {
         return "The new version added cases to this enum. Run `blood show` with the enum's name, such as `blood show std.sys.IoKind`, to read what each case named in `message` means, then add an arm for each. Use `_ =>` only if one answer is right for every future case."
