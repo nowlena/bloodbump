@@ -214,11 +214,27 @@ pub fn io_reason(path: str, kind: std.sys.IoKind) -> str {
 ///
 /// Run it again after making edits: on the target version it only checks, repairs and tests.
 pub fn upgrade(dir: str, from: str, to: str, choices: Choices) -> Upgrade
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, Refusal } {
     let moving = from != to
     if moving && is_newer(from, to) { fail Refusal { why: "$to is older than $from, and Bloodbump only moves to newer versions. Pass `--to` with a version after $from, if there is one." } }
+    // Without Git there is no place for the lock, nor for the note that a second run would act on.
+    let .Some(place) = git(dir, ["rev-parse", "--git-path", "bloodbump"])? else { return upgrade_alone(dir, from, to, choices)? }
+    let lock = std.sys.Fs.lock_path_within(std.path.join(dir, place.trim()), LOCK_WAIT) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => fail Refusal { why: "Another Bloodbump is still working in this repository. Wait until it is done, then run this again." }
+        std.sys.IoError { path, kind } => fail Refusal { why: io_reason(path, kind) }
+    }
+    defer std.sys.Fs.Lock.release(move lock)
+    upgrade_alone(dir, from, to, choices)?
+}
+
+/// Long enough for what a stopped run had started to end too.
+const LOCK_WAIT: std.time.Duration = std.time.seconds(3)
+
+/// The upgrade itself, once no other run can be working on the same files.
+priv fn upgrade_alone(dir: str, from: str, to: str, choices: Choices) -> Upgrade
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
     put_back(dir)?
-    if moving && !choices.allow_dirty { require_clean(dir)? }
+    if from != to && !choices.allow_dirty { require_clean(dir)? }
     let start = snapshot(dir)?
     move_project(dir, from, to, choices.run_tests) catch {
         Refusal { why, .. } => fail Refusal { why, trace: start.trace(dir)? }
