@@ -23,7 +23,7 @@ priv fn replaced(old: str, owner: str, item: str, mut found: Vec<Rename>) {
 /// How a method of `std.bytes.Writer` is written on the `Vec<u8>` that replaced it, or none for another problem.
 ///
 /// `put_u8` and `put_bytes` are left out, because their arguments must be written in another way.
-pub fn renamed_method(f: Fault) -> Option<Rename> {
+priv fn writer_method(f: Fault) -> Option<Rename> {
     if f.code != "dot_call" { return .None }
     // Blood gives only the name when nothing in the program has such a method, as when nothing replaced it.
     if f.message == "push_u8" { return .Some(Rename { from: ".push_u8(", to: ".push(" }) }
@@ -35,4 +35,27 @@ pub fn renamed_method(f: Fault) -> Option<Rename> {
     ]
     let .Some(at) = known.find_index({ r => f.message.starts_with("no method `${r.from.split("(")[0]}` ") }) else { return .None }
     .Some(known[at].clone())
+}
+
+/// The new name of a method that is refused on a value: one compared by hand, or else one from Blood's own `rules`.
+///
+/// `blood rewrite` applies a rule such as `pg.Uuid.to_text` to `std.Uuid.text` only where the type is written out,
+/// not to `row.id.to_text()`. A rule is skipped when Blood notes more about the method than its new name.
+pub fn renamed_method(f: Fault, rules: Vec<Rename>, notes: Vec<Note>) -> Option<Rename> {
+    let known = writer_method(f)
+    if known.is_some() { return known }
+    let parts = f.message.split("`")
+    if f.code != "dot_call" || parts.len() < 5 || parts[0] != "no method " || parts[2] != " on " { return .None }
+    let (method, owner) = (parts[1].clone(), parts[3].split("<")[0].clone())
+    let before: Vec<str> = [owner.clone()]
+    for r in rules { if r.to == owner { before.push(r.from.clone()) } }
+    for old in before {
+        let from = "$old$method"
+        let .Some(rule) = rules.find({ r => r.from == from }) else { continue }
+        let said = notes.find({ n => n.symbol == from && !n.message.starts_with("update receiver dot-calls") })
+        if said.is_some() || !rule.to.starts_with("$owner.") { continue }
+        let name = rule.to[owner.len() + 1..].clone()
+        if !name.contains(".") { return .Some(Rename { from: "$method(", to: ".$name(" }) }
+    }
+    .None
 }

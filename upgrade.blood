@@ -730,7 +730,8 @@ priv fn release_rules(from: str, version: str) -> str needs { std.sys.Fs, std.sy
 priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start.clone()
-    let rules = Rename.parse_all(release_rules("0.0.0", version)?)
+    let written = release_rules("0.0.0", version)?
+    let (rules, said) = (Rename.parse_all(written), Note.parse_all(written))
     rules.append_move(replaced_types())
     // Names that Blood can't find, often because the project doesn't list their package.
     let lost: Vec<str> = []
@@ -743,7 +744,7 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
             let old_syntax = f.code == "old_syntax"
             let known = rename_in(c, rules)
             let rule = known.filter({ r => !lost.contains(r.to) })
-            let method: Option<Rename> = if is_needless_copy(f) { .Some(Rename { from: ".to_owned()", to: "" }) } else { renamed_method(f) }
+            let method: Option<Rename> = if is_needless_copy(f) { .Some(Rename { from: ".to_owned()", to: "" }) } else { renamed_method(f, rules, said) }
             if !old_syntax && method.is_none() && rule.is_none() { continue }
             let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
             if at == edits.len() {

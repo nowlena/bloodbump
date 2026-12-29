@@ -19,6 +19,7 @@ longer has a package it lists, or the compiler's code.
 | `unreachable_match_arm`, `unreachable_catch_arm`, `unsupported_pattern`, or nothing | [Compare a field with a constant](#compare-a-field-with-a-constant) |
 | `dot_call` at `.to_owned()` | [Read a number from a borrowed value](#read-a-number-from-a-borrowed-value) |
 | `view_escapes` for a value of a generic type | [Keep a generic value](#keep-a-generic-value) |
+| `dot_call` at another method | [Call a method that has a new name](#call-a-method-that-has-a-new-name) |
 | `cannot_mutate_immutable_borrow` in generic code | [Change a generic value](#change-a-generic-value) |
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
 | `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
@@ -655,6 +656,28 @@ pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
 - **Time limits:** `timeout_ms` is `total_ms` now. Set the other three too. Otherwise their defaults of 10 to 30
   seconds can end a long request early.
 - **`allow_http` and `allow_private_ips`:** these moved to `http.ClientFetchConfig`, which holds for every request.
+
+## Call a method that has a new name
+
+When a type is replaced, some of its methods can have other names on the new one. 0.0.26 replaced `bitmap.Dense` with
+`std.BitSet`. Blood's own rewrite changes the type and leaves calls on a value.
+
+```blood 0.0.25=pass 0.0.26=unbound_name before=method
+namespace seats
+// package.blood: deps: [Dep { name: "bitmap", source: .Blood }]
+
+pub fn lowest(taken: bitmap.Dense) -> Option<u64> { if taken.contains(3) { taken.min() } else { .None } }
+```
+
+**Best:** use the name in Blood's note, which `problems[].advice` quotes. Bloodbump writes it for you, unless the note
+says that the new method also works differently.
+
+```blood 0.0.26=pass after=method
+namespace seats
+// package.blood: deps: [Dep { name: "bitmap", source: .Blood }]
+
+pub fn lowest(taken: std.BitSet) -> Option<u64> { if taken.get(3) { taken.first_set() } else { .None } }
+```
 
 ## Build bytes with `Vec<u8>`
 

@@ -21,11 +21,22 @@ test "a call through the old type's name is left for a person" {
 
 test "a method with a new name is changed where the compiler points" {
     let f = Fault { code: "dot_call", message: "no method `.push_u8` on `std.Vec<u8>`", owner: "", file: "a.blood", line: 1 }
-    assert renamed_method(f) is .Some(r) && r.apply_at("a.push_u8(b.push_u8(1))", "a.push_u8(b.push_u8(1))", 1, 11) == "a.push_u8(b.push(1))"
+    assert renamed_method(f, [], []) is .Some(r) && r.apply_at("a.push_u8(b.push_u8(1))", "a.push_u8(b.push_u8(1))", 1, 11) == "a.push_u8(b.push(1))"
     let drop = Fault { message: "no method `.into_vec` on `std.Vec<u8>`", ..f.clone() }
-    assert renamed_method(drop) is .Some(r) && r.apply_at("write(w.into_vec())", "write(w.into_vec())", 1, 7) == "write(w)"
-    assert renamed_method(Fault { message: "push_u8", ..f.clone() }) is .Some(r) && r.to == ".push("
+    assert renamed_method(drop, [], []) is .Some(r) && r.apply_at("write(w.into_vec())", "write(w.into_vec())", 1, 7) == "write(w)"
+    assert renamed_method(Fault { message: "push_u8", ..f.clone() }, [], []) is .Some(r) && r.to == ".push("
     for other in ["no method `.put_u8` on `std.Vec<u8>`", "no method `.push_u8` on `my.Writer`", "no method `.push_u8x` on `std.Vec<u8>`"] {
-        assert renamed_method(Fault { message: other.clone(), ..f.clone() }).is_none()
+        assert renamed_method(Fault { message: other.clone(), ..f.clone() }, [], []).is_none()
     }
+}
+
+test "a method gets the new name that Blood gives it, on a value too" {
+    let rules: Vec<Rename> = [Rename { from: "pg.Uuid", to: "std.Uuid" }, Rename { from: "pg.Uuid.to_text", to: "std.Uuid.text" }, Rename { from: "pg.Uuid.to_param", to: "pg.Param.uuid" }]
+    let f = Fault { code: "dot_call", message: "no method `.to_text` on `std.Uuid`", owner: "", file: "a.blood", line: 1 }
+    assert renamed_method(f, rules, []) is .Some(r) && r.from == ".to_text(" && r.to == ".text("
+    assert renamed_method(f, rules, [Note { symbol: "pg.Uuid.to_text", message: "update receiver dot-calls u.to_text() to u.text()" }]).is_some()
+    // Blood says more than a new name, so a person has to look.
+    assert renamed_method(f, rules, [Note { symbol: "pg.Uuid.to_text", message: "now adds a line break" }]).is_none()
+    assert renamed_method(Fault { message: "no method `.to_param` on `std.Uuid`", ..f.clone() }, rules, []).is_none()
+    assert renamed_method(Fault { message: "no method `.to_text` on `my.Uuid`", ..f.clone() }, rules, []).is_none()
 }
