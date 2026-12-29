@@ -16,7 +16,7 @@ longer has a package it lists, or the compiler's code.
 | `view_escapes` in a loop | [Keep part of a list's items](#keep-part-of-a-lists-items) |
 | `view_escapes` at `..value` | [Copy the rest of a struct](#copy-the-rest-of-a-struct) |
 | `non_exhaustive_match` | [An enum has a new case](#an-enum-has-a-new-case) |
-| `unreachable_match_arm`, `unsupported_pattern`, or nothing | [Compare a field with a constant](#compare-a-field-with-a-constant) |
+| `unreachable_match_arm`, `unreachable_catch_arm`, `unsupported_pattern`, or nothing | [Compare a field with a constant](#compare-a-field-with-a-constant) |
 | `dot_call` at `.to_owned()` | [Read a number from a borrowed value](#read-a-number-from-a-borrowed-value) |
 | `cannot_mutate_immutable_borrow` in generic code | [Change a generic value](#change-a-generic-value) |
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
@@ -166,8 +166,8 @@ cases after that.
 
 ## Compare a field with a constant
 
-Since 0.0.26, `{ LIMIT }` in a pattern matches any value, even when `LIMIT` is a constant. **Some of this code
-still compiles and gives other answers:**
+Since 0.0.26, `{ LIMIT }` in a pattern matches any value, even when `LIMIT` is a constant or an enum variant without
+fields. **Some of this code still compiles and gives other answers:**
 
 ```blood 0.0.25=pass 0.0.26=test-fails before=constant
 namespace loads
@@ -238,6 +238,26 @@ test "three is not full" { assert !is_full(Load { LIMIT: 3 }) }
 ```
 
 Keep the arm and write `Load { LIMIT: LIMIT } => true`.
+
+The same goes for an arm of a `catch`:
+
+```blood 0.0.25=pass 0.0.26=unreachable_catch_arm
+namespace loads
+
+const LIMIT: u64 = 10
+
+pub struct Bad { pub LIMIT: u64 }
+
+priv fn load(n: u64) -> u64 fails { Bad } { if n > 0 { fail Bad { LIMIT: n } } else { 0 } }
+
+pub fn is_full(n: u64) -> bool {
+    let code = load(n) catch {
+        Bad { LIMIT } => 1,
+        Bad { .. } => 2,
+    }
+    code == 1
+}
+```
 
 ## Read a number from a borrowed value
 

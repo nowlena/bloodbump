@@ -882,7 +882,7 @@ pub fn advice(f: Fault) -> str {
     if code == "non_exhaustive_match" {
         return "The new version added cases to this enum. Run `blood show` with the enum's name, such as `blood show std.sys.IoKind`, to read what each case named in `message` means, then add an arm for each. Use `_ =>` only if one answer is right for every future case."
     }
-    if code == "unreachable_match_arm" {
+    if code == "unreachable_match_arm" || code == "unreachable_catch_arm" {
         return "Look for a constant before you delete this arm. Since 0.0.26, an earlier arm such as `Load { LIMIT } =>` matches any value, even when `LIMIT` is a constant. If an earlier arm does that, write `Load { LIMIT: LIMIT } =>` there and keep this arm. Follow the message only when no earlier arm does."
     }
     if code == "unsupported_pattern" {

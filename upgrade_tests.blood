@@ -168,6 +168,7 @@ test "what later runs won't list again is said while there is more to do" {
 
 test "an arm that a constant hides is not to be deleted" {
     assert advice(fault("unreachable_match_arm", "delete the arm")).contains("LIMIT: LIMIT")
+    assert advice(fault("unreachable_catch_arm", "delete it")).contains("LIMIT: LIMIT")
 }
 
 test "a person sees what works differently, and which lines copy" {
