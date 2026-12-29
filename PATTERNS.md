@@ -382,8 +382,10 @@ pub fn show(mut e: Editor) { e.shown = e.page.text.clone() }
 ```
 
 **Best:** call the function that the package offers for it. One that answers with a view, such as `Page.text` here,
-copies nothing. Bloodbump does this when the function has the same name as the field. Where the old
-line made a copy with `.clone()`, `.to_owned()` makes the same one from a view.
+copies nothing. Bloodbump does this when the function has the same name as the field and only returns it. Where the
+old line made a copy with `.clone()`, `.to_owned()` makes the same one from a view.
+
+Read the function first. One that also trims or counts still compiles in the field's place, and gives another value.
 
 ```blood 0.0.21=pass 0.0.26=pass after=private-field
 // file: workspace.blood

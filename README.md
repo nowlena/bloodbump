@@ -107,7 +107,7 @@ the old version, before anything was changed. Only the run that moves the projec
 | `syntax` | Replaced syntax that was removed, or a call that is no longer needed |
 | `dependency` | Changed `package.blood`: listed a package, took out one that Blood deleted, or took away a permission that Blood no longer lets a package have. `after` is empty when the whole entry is gone |
 | `root` | Added a `package.blood` at the top that names a program, so that its package can stay a library too |
-| `field` | Read a field that is now private through the function of the same name |
+| `field` | Read a field that is now private through the function of the same name, when all it does is return the field |
 | `bound` | Required `std.Storable` in generic code |
 | `move` | Handed a list over to a loop. Nothing is copied |
 | `clone` | Copied a value that is only borrowed |
@@ -168,13 +168,13 @@ covers what all of them changed.
 7. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
    replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
    and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the
-   compiler refuses a borrowed value, it first tries handing the whole list to the loop, which copies nothing.
-   If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names. Where it
-   refuses to read another package's private field, it calls that package's function of the same name. Where it
-   refuses to change or keep a generic value, it adds the bound `std.Storable` there and in every caller that
-   then needs it. Where it refuses a program because other packages use the same package, it adds a
-   `package.blood` at the top that names the program, which gives it back what it had before. The compiler
-   judges each edit, and one that it refuses is undone.
+   compiler refuses a borrowed value, it first tries handing the whole list to the loop, which copies
+   nothing. If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names.
+   Where it refuses to read another package's private field, it calls that package's function of the same
+   name, if all that function does is return the field. Where it refuses to change or keep a generic value,
+   it adds the bound `std.Storable` there and in every caller that then needs it. Where it refuses a program
+   because other packages use the same package, it adds a `package.blood` at the top that names the program,
+   which gives it back what it had before. The compiler judges each edit, and one that it refuses is undone.
 
    It never approves a permission. A package keeps the ones your project already grants it. If it needs a
    new one, the exact lines to add are in that problem's `advice`, for you to decide. It can take away a

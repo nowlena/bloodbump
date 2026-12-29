@@ -15,7 +15,30 @@ test "the field is taken from what the compiler says" {
     let f = Fault { code: "sealed_field_read", message: "`text` is private: read it through a public function of its package", owner: "app.size", file: "app.blood", line: 5 }
     assert sealed_field(f) == .Some("text")
     assert sealed_field(Fault { code: "unbound_name", ..f.clone() }) == .None
+    assert reader(f) == "app.size"
+    assert reader(Fault { owner: "", message: "`text` is private: read it through a public function of its package (app.a test (short))", ..f.clone() }) == "app.a test (short)"
     // How 0.0.22 worded it.
     assert sealed_field(Fault { message: "text", ..f.clone() }) == .None
     assert advice(f).contains("function")
+}
+
+test "a function counts only when it does nothing but return the field" {
+    assert only_returns("namespace page;\n/// The text. fn x(y: z)\npub fn Page.text(p: Page) -> view str from { p } { p.text }", "text")
+    assert only_returns("pub fn Page.text(p: Page) -> str {\n    // A copy.\n    return p.text.clone()\n}", "text")
+    assert only_returns("pub fn Cell.value<T>(move c: Cell<T>) -> T { c.value }", "value")
+    assert !only_returns("pub fn Page.text(p: Page) -> str { p.text.trim() }", "text")
+    assert !only_returns("pub fn Page.edits(p: Page) -> u64 { p.edits + 1 }", "edits")
+    assert !only_returns("pub fn Page.text(p: Page) -> str { p.body.text }", "text")
+    assert !only_returns("pub fn Page.text(p: Page) -> str { if p.shown { \"\" } else { p.text } }", "text")
+    assert !only_returns("pub fn Page.text(p: Page) -> str {\n    log(p)\n    p.text\n}", "text")
+    assert !only_returns("", "text")
+}
+
+test "the functions a place calls come from the compiler" {
+    let one = "{\"target\":\"page.Page.text\",\"count\":1,\"callers\":[{\"name\":\"app.size\",\"line\":3}]}"
+    assert called_by(one, "app.size") == ["page.Page.text"]
+    assert called_by(one, "app.other").is_empty()
+    let two = "{\"ok\":true,\"items\":[$one,{\"target\":\"std.Uuid.text\",\"callers\":[]}]}"
+    assert called_by(two, "app.size") == ["page.Page.text"]
+    assert called_by("error: not found", "app.size").is_empty()
 }
