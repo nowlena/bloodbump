@@ -730,7 +730,7 @@ priv fn release_rules(from: str, version: str) -> str needs { std.sys.Fs, std.sy
 /// `blood rewrite` does this for downloaded packages only. A file is put back if the compiler still
 /// refuses a name that a rename introduced there.
 priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
-    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start.clone()
     let written = release_rules("0.0.0", version)?
     let (rules, said) = (Rename.parse_all(written), Note.parse_all(written))
@@ -764,11 +764,13 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
         try_texts(dir, [Trial { path: std.path.join(dir, e.file), before: e.before.clone(), after: e.after.clone() } for e in edits])?
         let now = check(dir, version)?
         let undone = false
+        let done = repairs.len()
         for e in edits {
             if now.any({ c => c.fault.file == e.file && still_refused(c, e.names) }) { std.sys.write_text(std.path.join(dir, e.file), e.before)?; undone = true }
             else { for r in changed_lines(e.file, (e.before.clone(), e.after.clone()), "syntax") { repairs.push(Repair { kind: if e.names.any({ n => names_whole(r.after, n) && !names_whole(r.before, n) }) { "rename" } else { "syntax" }, ..r.clone() }) } }
         }
         settle(dir)?
+        if repairs.len() > done { std.sys.Stdio.eprintln("wrote new names on ${counted(repairs.len() - done, "line")}") }
         // Put back only what Blood can't find, and try the rest again.
         if undone {
             let before = lost.len()

@@ -141,6 +141,7 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: 
                 let line = text.split("\n")[s.line - 1].clone()
                 let .Some(edited) = s.with_storable(line, name) else { continue }
                 tries += 1
+                std.sys.Stdio.eprintln("trying std.Storable on $name in ${target.file}:${s.line}")
                 let undo = Undo { files: [] }
                 undo.write(dir, target.file, with_line(text, s.line, edited))?
                 let now = spread(dir, version, target, left, copies, mut undo) catch {
@@ -163,7 +164,7 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: 
 
 /// Follows a new bound through its callers. Answers with what is left, or none when it doesn't work out.
 priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, copies: Vec<str>, mut undo: Undo) -> Option<Vec<Complaint>>
-    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     for _step in 0..BOUND_STEPS {
         let now = check(dir, version)?
         let moved = false
@@ -186,7 +187,7 @@ priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, co
             }
             else { return .None }
         }
-        if moved { continue }
+        if moved { std.sys.Stdio.eprintln("following it to the code that calls this"); continue }
         let same = now.any({ c => c.fault == target })
         // The same refusal elsewhere was hidden until now, and gets its own turn.
         let fresh = now.any({ c => c.fault.code != target.code && !before.any({ b => b.fault == c.fault }) })
