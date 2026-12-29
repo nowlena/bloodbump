@@ -14,6 +14,9 @@ Every example also runs on the Blood version that package.blood pins, where it m
 newest version it names. So moving this repository to a new Blood shows which examples that Blood changes:
 correct the entry, and add the new version to the line that opens the example.
 
+The line near the top of PATTERNS.md that says which Blood the examples were checked on must name that version.
+With `--write`, it is updated once every example goes as described.
+
 Run it from the top folder, after building ./bloodbump. It needs Blood, Git, and Clang 16 or newer.
 """
 import json, os, pathlib, re, subprocess, sys, tempfile
@@ -22,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = str(ROOT / "bloodbump")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+CHECKED = re.compile(r"^\*\*Every example was checked on Blood (\d+\.\d+\.\d+)\.\*\*$", re.M)
 
 
 def order(version):
@@ -88,7 +92,9 @@ def upgraded(code, old, new):
 
 
 def main():
-    found = list(examples((ROOT / "PATTERNS.md").read_text()))
+    page = ROOT / "PATTERNS.md"
+    text = page.read_text()
+    found = list(examples(text))
     after = {w["after"]: code for _, w, code in found if "after" in w}
     pinned = re.search(r'^    toolchain: "([\d.]+)"', (ROOT / "package.blood").read_text(), re.M)[1]
     for line, words, _ in found:
@@ -112,6 +118,13 @@ def main():
         got = job.result()
         if got != want:
             wrong.append(f"PATTERNS.md:{line} {what}\n  wanted {want}\n  got    {got}")
+    if CHECKED.findall(text) != [pinned]:
+        if wrong or "--write" not in sys.argv[1:]:
+            wrong.append(f"PATTERNS.md must say once that every example was checked on Blood {pinned}. When all of them pass, run this with --write")
+        else:
+            text, changed = CHECKED.subn(f"**Every example was checked on Blood {pinned}.**", text)
+            assert changed == 1, "PATTERNS.md needs exactly one line that says which Blood the examples were checked on"
+            page.write_text(text)
     print("\n".join(wrong) or f"{len(found)} examples checked in {len(jobs)} ways, up to Blood {pinned}, all as described")
     sys.exit(bool(wrong) or not found)
 

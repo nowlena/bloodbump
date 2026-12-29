@@ -3,6 +3,8 @@
 What to write when a new Blood version refuses your code, or changes what it does. Each entry gives the
 best fix first and says when to use another.
 
+**Every example was checked on Blood 0.0.26.**
+
 Only proven fixes are here. `scripts/check-patterns.py` runs every example on the versions named above it,
 and on the version that Bloodbump itself uses.
 Where an entry says that Bloodbump does it for you, the script also checks that Bloodbump writes that same

@@ -73,7 +73,7 @@ check "Tests" blood test
 check "Lint" blood lint
 check "Build" blood build bloodbump.main -o ./bloodbump
 # Only a rehearsal can start from before this script was written.
-if [ -f scripts/check-patterns.py ]; then check "Examples in PATTERNS.md" scripts/check-patterns.py; fi
+if [ -f scripts/check-patterns.py ]; then check "Examples in PATTERNS.md" scripts/check-patterns.py --write; fi
 check "Website packages" in_site blood pkg fetch
 check "Website code" in_site blood check
 check "Website tests" in_site blood test
