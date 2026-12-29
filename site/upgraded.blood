@@ -51,6 +51,7 @@ pub fn bloodshot() -> Upgraded {
         repaired: 152, by_hand: 2, highlight: ("152", "repaired for you"),
         steps: [
             "Run `bloodbump upgrade`. It stops before changing anything, because Bloodshot keeps its own copies of Blood's packages. It lists each place that names the old version, and says that 0.0.26 also needs `pkg/gpu`.",
+            "Read the two lines it warns about, which compile as before and now do something else. `doc.skip_value()?` in `src/host/tracking/track_mask.blood`, line 79, also refuses broken JSON, and the `?` already passes that error on. `ui.canvas.in_clip` in `src/stage/eval.blood`, line 268, also leaves out strokes whose place or width isn't a finite number.",
             "Update the settings shown below, then run Bloodshot's own setup script to copy the new packages.",
             "Run `bloodbump upgrade --from 0.0.26 --to 0.0.26`. It repairs 152 lines and explains the two that are left.",
             "Write those two lines and run the same command again. It compiles.",
