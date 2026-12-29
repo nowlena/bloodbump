@@ -1,0 +1,53 @@
+namespace bloodbump
+
+/// The release where a text field began to take its keys before `View.key` does.
+const FIELDS_FIRST: str = "0.0.23"
+
+/// Shortcuts that no longer work while a text field has the focus.
+///
+/// Which keys a field takes was seen by pressing them on both versions.
+pub fn taken_shortcuts(files: Vec<(str, str)>, from: str, to: str) -> Vec<Warning> {
+    if !crosses(from, to, FIELDS_FIRST) || uses(files, [".text_field("], "", []).is_empty() { return [] }
+    let keys: Vec<str> = []
+    for key in ["Char", "Space", "Backspace", "Delete", "Left", "Right", "Home", "End", "Up", "Down"] {
+        // `ui.key("name")` is another function.
+        keys.push(".key(.$key")
+        keys.push(".key(ui.KeyIn.$key")
+    }
+    let helpers: Vec<(str, str)> = []
+    for (_, text) in files { helpers.append_move(modifier_names(text, "fn ", "() -> ")) }
+    let places: Vec<Pin> = []
+    for (file, text) in files {
+        // A `let` is only known in its own file.
+        let known = helpers.clone()
+        known.append_move(modifier_names(text, "let ", " = "))
+        places.append_move(uses([(file.clone(), text.clone())], keys, "", []).filter({ p => field_takes(p.text, known) }))
+    }
+    if places.is_empty() { return [] }
+    [Warning { message: "Since 0.0.23, a text field that has the focus takes the keys for typing and editing before `View.key` does, so these shortcuts no longer work there. Before, the shortcut came first. If one should still work in a field, also add it to that field with `v.on_key`, right after `v.text_field`.", places }]
+}
+
+/// The project's own names for held keys, as in `fn chord() -> ui.Mods { ui.Mods { cmd: true } }`, with that line.
+priv fn modifier_names(text: str, word: str, middle: str) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
+    if !text.contains("Mods {") { return found }
+    for line in only_code(text).lines() {
+        let split = std.text.split_once(line, word) catch { std.NotFound => continue }
+        let named = std.text.split_once(split.after, middle) catch { std.NotFound => continue }
+        if named.after.starts_with("ui.Mods {") || named.after.starts_with("Mods {") { found.push((named.before.clone(), line.clone())) }
+    }
+    found
+}
+
+/// Whether a field takes the key on this line. When the line doesn't show it, the answer is yes.
+pub fn field_takes(line: str, helpers: Vec<(str, str)>) -> bool {
+    let held = line.clone()
+    for (name, body) in helpers { if names_whole(line, name) { held.push(body) } }
+    let (cmd, ctrl, shift) = (held.contains("cmd: true"), held.contains("ctrl: true"), held.contains("shift: true"))
+    if !cmd && !ctrl && !held.contains("opt: true") { return true }
+    // With a held key, only the ones that move, delete, undo, select or paste are the field's.
+    if [".Space", ".Up", ".Down"].any({ k => names_whole(line, ".key($k") || names_whole(line, ".key(ui.KeyIn$k") }) { return false }
+    let shown = std.text.split_once(line, "ch: '") catch { std.NotFound => return true }
+    let key = std.text.ascii_lower_str(shown.after.split("'")[0])
+    (cmd && (key == "z" || (!shift && "acvxy".contains(key)))) || (ctrl && "abdefhku".contains(key))
+}

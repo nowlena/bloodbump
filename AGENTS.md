@@ -35,6 +35,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |
 | `rename.blood` | Applies Blood's own list of renames, and replaces removed syntax |
 | `meaning.blood` | Changes that compile and work differently: the `warnings`, and constants in patterns |
+| `shortcuts.blood` | Finds shortcuts that a text field takes since 0.0.23, for the `warnings` |
 | `code.blood` | Reads Blood code without its comments and texts. Every search in code goes through it |
 | `safety.blood` | The project's own files, undoing an edit that a stopped run was trying, and the note that lets later runs go on with a move |
 | `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |

@@ -40,7 +40,7 @@ pub fn crosses(from: str, to: str, since: str) -> bool { is_newer(since, from) &
 /// `files` are the project before the move, because Blood's notes use the names things had then. `notes` are
 /// Blood's own, from the releases in between. A line is listed once, under the most exact note about it.
 pub fn silent_changes(files: Vec<(str, str)>, from: str, to: str, notes: Vec<Note>) -> Vec<Warning> {
-    let found: Vec<Warning> = []
+    let found = taken_shortcuts(files, from, to)
     let listed: Vec<Pin> = []
     for c in known_changes() {
         if !crosses(from, to, c.since) { continue }

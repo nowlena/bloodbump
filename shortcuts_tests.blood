@@ -1,0 +1,21 @@
+namespace bloodbump
+
+test "a shortcut that a text field now takes is reported only where there is a text field" {
+    let keys = ("keys.blood", "namespace a\nfn draw(mut v: ui.View<M>) {\n    v.key(.Space, bare(), .Play)\n    v.key(ui.KeyIn.Char { ch: 'j' }, bare(), .Next)\n    v.key(.Escape, bare(), .Quit)\n    v.on_key(.Left, bare(), .Next)\n    let id = ui.key(\"root\")\n    v.key(.Char { ch: 'k' }, chord(), .Find)\n}\nfn chord() -> ui.Mods { ui.Mods { cmd: true } }\nfn more(mut v: ui.View<M>) {\n    let both = ui.Mods { cmd: true, shift: true }\n    v.key(.Char { ch: 'o' }, both, .Open)\n}\nfn bare() -> ui.Mods { ui.Mods {} }")
+    let form = ("form.blood", "namespace a\nfn form(mut v: ui.View<M>) { v.text_field(\"name\", \"Name\", f, spec, typed) }")
+    let found = taken_shortcuts([keys.clone(), form.clone()], "0.0.21", "0.0.26")
+    assert found.len() == 1 && [p.line for p in found[0].places] == [3, 4]
+    assert taken_shortcuts([keys.clone()], "0.0.21", "0.0.26").is_empty()
+    assert taken_shortcuts([keys, form], "0.0.23", "0.0.26").is_empty()
+}
+
+fn press(key: str, mods: str) -> bool { field_takes("v.key($key, ui.Mods {$mods}, .Next)", []) }
+
+test "a field takes the keys that were seen to change, and no others" {
+    assert press(".Char { ch: 'j' }", "") && press(".Char { ch: 'j' }", " shift: true ") && press(".Home", "")
+    assert press(".Char { ch: 'a' }", " cmd: true ") && press(".Char { ch: 'Z' }", " cmd: true ") && press(".Left", " cmd: true ")
+    assert !press(".Char { ch: 'a' }", " cmd: true, shift: true ") && press(".Char { ch: 'z' }", " cmd: true, shift: true ")
+    assert !press(".Char { ch: 'k' }", " cmd: true ") && !press(".Space", " cmd: true ") && !press(".Char { ch: 'j' }", " opt: true ")
+    // The line doesn't say which key it is.
+    assert field_takes("v.key(.Char { ch }, chord(), .Next)", [("chord", "fn chord() -> ui.Mods { ui.Mods { cmd: true } }")])
+}

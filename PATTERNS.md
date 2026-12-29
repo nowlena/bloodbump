@@ -22,7 +22,7 @@ longer has a package it lists, or the compiler's code.
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
 | `service_wiring` at an exported function | [Call an exported function](#call-an-exported-function) |
-| Nothing: a test fails | [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays) |
+| Nothing: a test fails | [Shortcuts while typing](#shortcuts-while-typing), [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays) |
 
 ## Keep part of a list's items
 
@@ -838,3 +838,100 @@ test "the top layer lists every port" {
 ```
 
 Bloodbump lists each place that reads TOML.
+
+## Shortcuts while typing
+
+Since 0.0.23, a single-line text field that has the focus takes its own keys before `View.key` does, so a shortcut on
+one of them no longer works there. Those are letters, Space, Backspace, Delete, Left, Right, Home and End, and Cmd
+with a key that edits, such as Cmd+A or Cmd+Z. Cmd+K, Enter and Escape still work. It compiles.
+
+```blood 0.0.21=pass 0.0.23=test-fails 0.0.26=test-fails
+namespace shop
+// package.blood: deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+// package.blood: ffi: .Some { value: Ffi {} }
+
+pub enum Msg { Next, Typed { change: ui.FieldChange } }
+
+pub struct Shop { nexts: u64 = 0, name: ui.TextField = ui.TextField {} }
+
+fn typed(move change: ui.FieldChange) -> Msg { .Typed { change } }
+
+impl ui.App<Msg> for Shop {
+    fn draw(s: Shop, mut v: ui.View<Msg>) {
+        v.col("root", ui.Box { gap: 4.0 }, |mut v| {
+            v.key(ui.KeyIn.Char { ch: 'j' }, ui.Mods {}, Msg.Next)
+            v.key(ui.KeyIn.Space, ui.Mods {}, Msg.Next)
+            v.text_field("name", "Name", s.name, ui.FieldSpec {}, typed)
+        })
+    }
+    fn on(mut s: Shop, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        let _ = cmds
+        match msg { .Next => { s.nexts += 1 }, .Typed { .. } => {} }
+    }
+}
+
+test "a letter shortcut works while a field has the keys" {
+    let app = Shop {}
+    let w = ui.Scene.open<Msg>(64, 400.0, 200.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Char { ch: 'j' }, mods: ui.Mods {} })
+    assert app.nexts == 1
+    w.input(mut app, ui.Input.Focus { id: ui.key("root").child("name") })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Char { ch: 'j' }, mods: ui.Mods {} })
+    assert app.nexts == 2
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Space, mods: ui.Mods {} })
+    assert app.nexts == 3
+}
+```
+
+Often this is what you want, because the letter now reaches the field. Then there is nothing to change.
+
+**If the shortcut must work in the field:** add it to the field too, with `View.on_key` right after the field. This
+works on every version.
+
+```blood 0.0.21=pass 0.0.23=pass 0.0.26=pass
+namespace shop
+// package.blood: deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+// package.blood: ffi: .Some { value: Ffi {} }
+
+pub enum Msg { Next, Typed { change: ui.FieldChange } }
+
+pub struct Shop { nexts: u64 = 0, name: ui.TextField = ui.TextField {} }
+
+fn typed(move change: ui.FieldChange) -> Msg { .Typed { change } }
+
+impl ui.App<Msg> for Shop {
+    fn draw(s: Shop, mut v: ui.View<Msg>) {
+        v.col("root", ui.Box { gap: 4.0 }, |mut v| {
+            v.key(ui.KeyIn.Char { ch: 'j' }, ui.Mods {}, Msg.Next)
+            v.key(ui.KeyIn.Space, ui.Mods {}, Msg.Next)
+            v.text_field("name", "Name", s.name, ui.FieldSpec {}, typed)
+            v.on_key(ui.KeyIn.Char { ch: 'j' }, ui.Mods {}, Msg.Next)
+            v.on_key(ui.KeyIn.Space, ui.Mods {}, Msg.Next)
+        })
+    }
+    fn on(mut s: Shop, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        let _ = cmds
+        match msg { .Next => { s.nexts += 1 }, .Typed { .. } => {} }
+    }
+}
+
+test "a letter shortcut works while a field has the keys" {
+    let app = Shop {}
+    let w = ui.Scene.open<Msg>(64, 400.0, 200.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Char { ch: 'j' }, mods: ui.Mods {} })
+    assert app.nexts == 1
+    w.input(mut app, ui.Input.Focus { id: ui.key("root").child("name") })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Char { ch: 'j' }, mods: ui.Mods {} })
+    assert app.nexts == 2
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Space, mods: ui.Mods {} })
+    assert app.nexts == 3
+}
+```
+
+Bloodbump lists each such shortcut, if the project has a text field.
