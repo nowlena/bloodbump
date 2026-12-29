@@ -266,7 +266,7 @@ priv fn needs_packages(dir: str, from: str, to: str, copies: Copies, start: Befo
     let warnings = warnings_for(dir, from, to, start.files)?
     let keep = if warnings.is_empty() { "" } else { " Keep `warnings` too. That code compiles and can work differently on $to, and the next run doesn't list it." }
     let done = if start.repairs.is_empty() { "Nothing was changed." } else { "Only the constants in `repairs` were changed, so that they keep their meaning on $to." }
-    let pins = stale_pins(version_lines(dir, old)?, from, old)
+    let pins = stale_pins(version_lines(dir, old)?, from, old, files_about_blood(dir)?)
     let others = other_projects(dir, mut pins)?
     Upgrade {
         status: "needs_packages", from: from.clone(), to: to.clone(), notes: notes(to), packages: copies.added.clone(),
@@ -379,7 +379,7 @@ priv fn finish(dir: str, from: str, to: str, run_tests: bool, move start: Before
     if from != to {
         let tags = releases()?
         let old = marks(tags, from)?
-        result.pins = stale_pins(version_lines(dir, old)?, from, old)
+        result.pins = stale_pins(version_lines(dir, old)?, from, old, files_about_blood(dir)?)
         others = about_others(other_projects(dir, mut result.pins)?, from)
         if result.pins.any({ p => is_setting(p.file) }) {
             result.release = target(tags, to)?

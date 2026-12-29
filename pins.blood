@@ -169,13 +169,27 @@ pub fn likely_version(lines: Vec<Pin>, tags: Vec<Tag>) -> Option<str> {
     if best.is_empty() { .None } else { .Some(best) }
 }
 
+/// Whether the line only gives something called a version, as in `VERSION = "0.0.25"`.
+priv fn is_plain_version(pin: Pin, version: str) -> bool {
+    is_setting(pin.file) && std.text.ascii_lower_str(pin.text).contains("version") && (pin.text.contains("\"$version\"") || pin.text.contains("'$version'"))
+}
+
+/// Files of the repository that mention Blood anywhere, so a version in them is likely Blood's.
+priv fn files_about_blood(dir: str) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let answer = git(dir, ["grep", "-lIi", "--full-name", "-e", "blood", "--", ":/", ":(top,exclude)*package.json"])? ?? ""
+    [f.clone() for f in answer.lines()]
+}
+
 /// Every place that still names `version` or holds one of its `marks`: settings first, then code, then prose.
-pub fn stale_pins(lines: Vec<Pin>, version: str, marks: Vec<str>) -> Vec<Pin> {
+///
+/// `about` lists files that mention Blood. A bare version counts only in those.
+pub fn stale_pins(lines: Vec<Pin>, version: str, marks: Vec<str>, about: Vec<str>) -> Vec<Pin> {
     let settings: Vec<Pin> = []
     let code: Vec<Pin> = []
     let prose: Vec<Pin> = []
     for pin in lines {
         let named = (names_version(pin.text, version) && is_about_blood(pin)) || marks.any({ m => pin.text.contains(m) })
+            || (is_plain_version(pin, version) && about.contains(pin.file))
         if !named { continue }
         if is_prose(pin.file) { prose.push(pin.clone()) } else if is_setting(pin.file) { settings.push(pin.clone()) } else { code.push(pin.clone()) }
     }

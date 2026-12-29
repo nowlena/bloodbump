@@ -35,7 +35,7 @@ test "places naming the old version, its commit or a checksum are listed, settin
     let commit = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
     let lines: Vec<Pin> = [pin("README.md", "needs Blood 0.0.23"), pin("ci.yml", "BLOOD_SHA: $commit"), pin("ci.yml", "node 0.0.23"), pin("vendor.lock", "f3fc22c"),
         pin("setup.sh", "EXPECTED=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"), pin("setup.sh", "OTHER=11bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a")]
-    let found = stale_pins(lines, "0.0.23", ["f3fc22c", "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"])
+    let found = stale_pins(lines, "0.0.23", ["f3fc22c", "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"], [])
     assert found.len() == 4
     assert found[0].text.contains(commit)
     assert found[2].text.starts_with("EXPECTED=")
@@ -73,4 +73,12 @@ test "a manifest that does not exist is empty, in its place" {
 
 test "only the outermost project folders are named" {
     assert top_folders("blood/workspace.blood\nblood/lib/package.blood\nsite/tool/package.blood\n") == ["blood", "site/tool"]
+}
+
+test "a bare version counts only in a file that mentions Blood" {
+    let line = Pin { file: "game/retry.py", line: 17, text: "VERSION = \"0.0.25\"" }
+    assert stale_pins([line.clone()], "0.0.25", [], ["game/retry.py"]) == [line.clone()]
+    assert stale_pins([line], "0.0.25", [], ["other.py"]).is_empty()
+    let unrelated = Pin { file: "game/retry.py", line: 18, text: "LIMIT = \"0.0.25\"" }
+    assert stale_pins([unrelated], "0.0.25", [], ["game/retry.py"]).is_empty()
 }
