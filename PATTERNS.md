@@ -604,6 +604,37 @@ pub fn total() -> u64 { shapes.width() + units.inches(508) }
 
 One of Blood's own packages also needs `source: .Blood`, and `blood pkg lock` afterwards.
 
+If the project grants that package something already, the `Dep` takes over what the `Grant` gave, and the `Grant` goes. A
+package in `deps` can't have one.
+
+```blood 0.0.25=pass 0.0.26=undeclared_dep 0.0.28=manifest-refused before=declare-grant
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
+}
+// file: notes.blood
+namespace notes
+
+pub fn same(move s: terminal.Style) -> terminal.Style { s }
+```
+
+```blood 0.0.25=pass 0.0.28=pass after=declare-grant
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    grants: []
+}
+// file: notes.blood
+namespace notes
+
+pub fn same(move s: terminal.Style) -> terminal.Style { s }
+```
+
 ## Use a name that moved to another package
 
 Some new names are in a package of their own. 0.0.26 moved sending over HTTP from `otel` to `otel.http`.

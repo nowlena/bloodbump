@@ -127,3 +127,11 @@ test "a grant gets the source that package.lock names" {
     // Doing it twice changes nothing more.
     assert with_grant_sources(after, lock).1.is_empty()
 }
+
+test "a grant that becomes a dep leaves its source behind" {
+    assert without_source("source: .Blood, caps: [.Fs]") == "caps: [.Fs]"
+    assert without_source("source: .Git { url: \"a\", path: \"b\" }, caps: [.Fs], allow_ffi: true") == "caps: [.Fs], allow_ffi: true"
+    assert without_source("caps: [.Fs], source: .Blood") == "caps: [.Fs]"
+    assert without_source("caps: [.Fs]") == "caps: [.Fs]"
+    assert without_source("source: .Blood") == ""
+}
