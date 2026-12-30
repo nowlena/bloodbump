@@ -32,6 +32,12 @@ pub fn releases_page(files: Files, all: [Release]) -> web.Document {
     }
 }
 
+/// Who got the broken projects compiling again, in a sentence.
+priv fn who_fixed(r: Release) -> str {
+    if r.fixed_by_rewrite == 0 { return "Blood's own rewrite got none of them compiling again. Bloodbump got ${r.fixed()}." }
+    "Blood's own rewrite got ${r.fixed_by_rewrite} of them compiling again, and Bloodbump's repairs got ${r.fixed() - r.fixed_by_rewrite} more."
+}
+
 pub fn release_page(files: Files, r: Release) -> web.Document {
     let about = About {
         title: if r.broke == 0 { "Blood ${r.version} broke nothing we could find" } else { "What Blood ${r.version} broke, and how to fix it" },
@@ -45,7 +51,7 @@ pub fn release_page(files: Files, r: Release) -> web.Document {
             v.class("hero wrap")
             v.p { v => v.class("crumb"); v.a("/releases/") { v => v.text("All releases") } }
             v.h1 { v => v.text(if r.broke == 0 { "Blood ${r.version} broke nothing we could find" } else { "What Blood ${r.version} broke" }) }
-            paragraph(if r.broke == 0 { "All ${r.still_work} public projects that compiled on ${r.compared_with} still compile on ${r.version}. Coming from an older version? You also meet what the releases in between changed." } else { "${r.broke} of the ${r.still_work + r.broke} public projects that compiled on ${r.compared_with} stopped compiling on ${r.version}. Blood's own rewrite got ${r.fixed_by_rewrite} of them compiling again, and Bloodbump's repairs got ${r.fixed() - r.fixed_by_rewrite} more." }, mut v)
+            paragraph(if r.broke == 0 { "All ${r.still_work} public projects that compiled on ${r.compared_with} still compile on ${r.version}. Coming from an older version? You also meet what the releases in between changed." } else { "${r.broke} of the ${r.still_work + r.broke} public projects that compiled on ${r.compared_with} stopped compiling on ${r.version}. ${who_fixed(r)}" }, mut v)
         }
         v.section { v => v.class("wrap tight"); counts(r, mut v) }
         for c in r.causes {
@@ -60,7 +66,7 @@ pub fn release_page(files: Files, r: Release) -> web.Document {
                         v.span { v => v.class("bad"); v.text("${c.projects}") }
                         v.text(" projects. ")
                         v.span { v => v.class(fixed_kind(c.fixed)); v.text(if c.fixed == 0 { "None" } else { "${c.fixed}" }) }
-                        v.text(" were fixed automatically.")
+                        v.text(" were fixed by Bloodbump.")
                     }
                 }
                 v.div { v => for e in c.examples { change(e, mut v) } }

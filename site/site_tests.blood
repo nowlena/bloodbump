@@ -8,6 +8,7 @@ test "the causes account for every project that broke" {
     }
     assert blood_0_0_24().total() == 120 && blood_0_0_24().fixed() == 12
     assert blood_0_0_25().total() == 219
+    assert blood_0_0_28().total() == 449 && blood_0_0_28().fixed() == 38
     assert blood_0_0_26().total() == 265 && blood_0_0_26().fixed() == 41
 }
 
@@ -55,7 +56,7 @@ test "JSON is split into keys, strings and numbers without losing any of it" {
 
 test "search engines list every page but the missing one" {
     let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
-    let r = blood_0_0_26()
+    let r = blood_0_0_28()
     for page in [home(files, r), releases_page(files, releases()), release_page(files, r), agents_page(files)] {
         let html = page.render()
         assert html.contains("rel=\"canonical\"") && !html.contains("noindex")
@@ -67,7 +68,7 @@ test "search engines list every page but the missing one" {
 test "a release that broke nothing says so, and the home page shows one that did" {
     let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
     assert release_page(files, blood_0_0_25()).render().contains("broke nothing we could find")
-    assert newest_break(releases()).version == "0.0.26"
+    assert newest_break(releases()).version == "0.0.28"
 }
 
 test "the list of releases links to each one" {

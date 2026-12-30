@@ -6,7 +6,8 @@ pub struct Cause {
     pub name: str
     /// Projects where this was the first problem.
     pub projects: u64
-    /// Of those, how many `bloodbump upgrade` got compiling with no other help, counting Blood's own rewrite.
+    /// Of those, how many `bloodbump upgrade` got compiling, counting Blood's own rewrite.
+    /// No one edited code. Permissions that it asked for were approved.
     pub fixed: u64
     pub why: str
     /// The fix in a few words.
@@ -39,7 +40,7 @@ pub fn Release.total(r: Release) -> u64 { r.still_work + r.broke + r.already_bro
 
 pub fn Release.path(r: Release) -> str { "/releases/${r.version}/" }
 
-/// How many of the broken projects `bloodbump upgrade` got compiling with no other help.
+/// How many of the broken projects `bloodbump upgrade` got compiling, as in `Cause.fixed`.
 pub fn Release.fixed(r: Release) -> u64 {
     let n: u64 = 0
     for c in r.causes { n += c.fixed }
@@ -47,12 +48,61 @@ pub fn Release.fixed(r: Release) -> u64 {
 }
 
 /// Every release that was checked, newest first. Add a new one at the front.
-pub fn releases() -> Vec<Release> { [blood_0_0_26(), blood_0_0_25(), blood_0_0_24()] }
+pub fn releases() -> Vec<Release> { [blood_0_0_28(), blood_0_0_26(), blood_0_0_25(), blood_0_0_24()] }
 
 /// The newest release that broke something, which has the most to show.
 pub fn newest_break(all: [Release]) -> Release {
     for r in all { if r.broke > 0 { return r.clone() } }
     all[0].clone()
+}
+
+/// The figures in `reports/0.0.28.md`. Change both together.
+pub fn blood_0_0_28() -> Release {
+    Release {
+        version: "0.0.28", compared_with: "0.0.26", checked_on: "2026-12-30",
+        sample: "The projects are every public one we found on GitHub, leaving out forks and very large repositories.",
+        still_work: 240, broke: 77, already_broken: 114, not_judged: 18, fixed_by_rewrite: 0,
+        causes: [
+            Cause {
+                name: "A grant without its source", projects: 58, fixed: 24,
+                why: "Every Grant must now say where its package comes from. Until it does, Blood stops before it reads any code, so this hides whatever else changed. Bloodbump adds the source. The projects that still fail then have code to change, most often for secure connections.",
+                fix: "Add the source to each Grant",
+                examples: [
+                    Example { title: "package.blood", before: "Grant { via: [\"tui\", \"terminal\"], caps: [.Env], allow_ffi: true }", after: "Grant { via: [\"tui\", \"terminal\"], source: .Blood, caps: [.Env], allow_ffi: true }" },
+                ],
+            },
+            Cause {
+                name: "Text that is sometimes borrowed", projects: 7, fixed: 7,
+                why: "One name can no longer hold borrowed text on one path and new text on another. Blood often points at a later use of the name. Bloodbump copies the text in the branch that borrows it.",
+                fix: "Clone the borrowed text",
+                examples: [
+                    Example { title: "A label with a default", before: "let shown = if all.len() > 0 { all[0] } else { \"none of $${all.len()}\" }", after: "let shown = if all.len() > 0 { all[0].clone() } else { \"none of $${all.len()}\" }" },
+                ],
+            },
+            Cause {
+                name: "A permission that a package now needs", projects: 7, fixed: 7,
+                why: "Blood's SQLite packages now need the permission .Random. Whether they get it is your choice, so Bloodbump stops and lists the lines first. These projects compile after a second run that approves it.",
+                fix: "Run it again with --approve",
+                examples: [
+                    Example { title: "package.blood", before: "Dep { name: \"bsqlite\", source: .Blood, caps: [.Clock, .Fs, .Stdio] }", after: "Dep { name: \"bsqlite\", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }" },
+                ],
+            },
+            Cause {
+                name: "Secure connections", projects: 4, fixed: 0,
+                why: "Code that makes secure connections now needs the service tls.Tls. Bloodbump passes it up through the functions that need it and provides it in tests. It leaves each main to you, because Blood says not to use its own TLS in production, and the other one runs native code.",
+                fix: "Pass tls.Tls up, and choose one in main",
+                examples: [
+                    Example { title: "A function that opens a page", before: "pub fn both(a: str, b: str) -> bool needs { std.sys.Host } { page(a) && page(b) }", after: "pub fn both(a: str, b: str) -> bool needs { std.sys.Host, tls.Tls } { page(a) && page(b) }" },
+                ],
+            },
+            Cause {
+                name: "Everything else", projects: 1, fixed: 0,
+                why: "One project uses a layer inside a fork that its enclosing provide may close too early.",
+                fix: "Follow the compiler's message",
+                examples: [],
+            },
+        ],
+    }
 }
 
 /// The figures in `reports/0.0.26.md`. Change both together.

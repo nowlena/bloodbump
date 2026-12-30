@@ -89,7 +89,7 @@ priv fn pulse(r: Release, mut v: web.View<web.NoMsg>) {
         mark("576", "250", r.version, mut v)
         v.svg_text { v => v.attr("x", "576"); v.attr("y", "284"); v.class("note"); v.text(note) }
         mark("960", "240", "${r.fixed()} fixed", mut v)
-        v.svg_text { v => v.attr("x", "960"); v.attr("y", "274"); v.class("note"); v.text("with one command") }
+        v.svg_text { v => v.attr("x", "960"); v.attr("y", "274"); v.class("note"); v.text("by Bloodbump") }
     }
     v.svg("0 0 390 260") { v =>
         v.class("pulse narrow"); v.role("img"); v.aria_label(label)
