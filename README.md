@@ -1,5 +1,7 @@
 # bloodbump
 
+[![BloodPkg](https://bloodpkg.org/badge/nowlena/bloodbump.svg)](https://bloodpkg.org/pkg/nowlena/bloodbump/)
+
 Upgrades a [Blood](https://github.com/anomalyco/blood) project to a newer version of Blood, repairs
 what it can prove, and lists exactly what is left to edit. It is built to be run by coding agents.
 
