@@ -81,6 +81,8 @@ def outcome(code, version):
         answer = json.loads(run(folder, version, "blood", "check", "--json", "--all-errors").stdout)
         if not answer["ok"]:
             codes = re.findall(r"^\[\w+\] rejected (\w+):", "\n".join(answer["diagnostics"]), re.M)
+            # The compiler prints no code for this one, so it has the name that Bloodbump gives it.
+            if any("] unsupported ownership: " in d for d in answer["diagnostics"]): codes.append("unsupported_ownership")
             return ",".join(sorted(set(codes))) or str(answer)
         if not re.search(r'^test "', code, re.M):
             return "pass"

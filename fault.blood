@@ -1,5 +1,8 @@
 namespace bloodbump
 
+/// Text that is borrowed on one path and owned on another. The compiler prints no code for it.
+pub const UNSUPPORTED_OWNERSHIP: str = "unsupported_ownership"
+
 /// One problem the compiler reported, taken from its text output.
 @derive(Eq, Show)
 pub struct Fault {
@@ -33,16 +36,24 @@ priv fn parse_fault(line: str) -> Option<Fault> {
         return .Some(Fault { code: "error", message: line[7..].clone(), owner: "", file: "", line: 0 })
     }
     if !line.starts_with("[") { return .None }
-    let staged = std.text.split_once(with_place_last(line), "] rejected ") catch { std.NotFound => return .None }
-    let coded = std.text.split_once(staged.after, ": ") catch { std.NotFound => return .None }
-    let at = place_start(coded.after)
-    let (raw, owner) = split_owner(coded.after[..at].clone())
+    let .Some((code, rest)) = code_in(with_place_last(line)) else { return .None }
+    let at = place_start(rest)
+    let (raw, owner) = split_owner(rest[..at].clone())
     let message = without_position(raw)
-    if at == coded.after.len() {
-        return .Some(Fault { code: coded.before, message, owner, file: "", line: 0 })
+    if at == rest.len() {
+        return .Some(Fault { code, message, owner, file: "", line: 0 })
     }
-    let place = coded.after[at + 4..].clone().split(":")
-    .Some(Fault { code: coded.before, message, owner, file: place[0].clone(), line: std.num.parse_u64(place[1]) ?? 0 })
+    let place = rest[at + 4..].clone().split(":")
+    .Some(Fault { code, message, owner, file: place[0].clone(), line: std.num.parse_u64(place[1]) ?? 0 })
+}
+
+/// The code of a fault, and what follows it. Since 0.0.27 one kind reads `[access] unsupported ownership: message`.
+priv fn code_in(line: str) -> Option<(str, str)> {
+    let bare = line.split("] unsupported ownership: ")
+    if bare.len() == 2 { return .Some((UNSUPPORTED_OWNERSHIP.clone(), bare[1].clone())) }
+    let staged = std.text.split_once(line, "] rejected ") catch { std.NotFound => return .None }
+    let coded = std.text.split_once(staged.after, ": ") catch { std.NotFound => return .None }
+    .Some((coded.before, coded.after))
 }
 
 /// Some faults end with ` (in file.blood:3:1)` where most end with ` at file.blood:3:1`.

@@ -184,7 +184,8 @@ covers what all of them changed.
    replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
    and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the
    compiler refuses a borrowed value, it first tries handing the whole list to the loop, which copies
-   nothing. If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names.
+   nothing. If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names,
+   and where a variable named there gets its value.
    Where it refuses to read another package's private field, it calls that package's function of the same
    name, if all that function does is return the field. Where it refuses to change or keep a generic value,
    it adds the bound `std.Storable` there and in every caller that then needs it.

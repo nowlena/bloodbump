@@ -6,8 +6,9 @@ struct Spot { line: u64, column: u64 }
 
 /// Whether adding `.clone()` is a fix worth trying for this compiler code.
 ///
-/// Since 0.0.24 taking an owned part out of a borrowed value must be written as a copy.
-pub fn may_need_clone(code: str) -> bool { code == "view_escapes" || code == "moved_read_param" }
+/// Since 0.0.24 taking an owned part out of a borrowed value must be written as a copy. Since 0.0.27 so must a borrowed
+/// text in a variable or an `if` that holds new text at other times.
+pub fn may_need_clone(code: str) -> bool { code == "view_escapes" || code == "moved_read_param" || code == UNSUPPORTED_OWNERSHIP }
 
 /// `for p in parts {` as `for p in move parts {`, which hands each item over instead of lending it.
 ///
@@ -30,11 +31,65 @@ pub fn move_candidates(line: str) -> Vec<str> {
 pub fn clone_candidates(line: str, column: u64) -> Vec<str> {
     let found: Vec<str> = []
     if column > 0 { add_candidate(mut found, line, clone_at(line, column - 1)) }
+    if with_owned_value(line) is .Some(changed) { found.push(changed) }
     for i in 0..line.len() {
         if starts_path(line, i) { add_candidate(mut found, line, clone_at(line, i)) }
     }
     found
 }
+
+/// `let name = VALUE` with a copy of the whole value, which can be a constant or a text.
+priv fn with_owned_value(line: str) -> Option<str> {
+    if !line.trim_start().starts_with("let ") { return .None }
+    let halves = std.text.split_once(line, " = ") catch { std.NotFound => return .None }
+    let value = halves.after
+    if value.is_empty() || value.contains(" ") || value.ends_with(".clone()") || value.ends_with("{") { return .None }
+    .Some("$line.clone()")
+}
+
+/// Where a value that is refused at `spot` for `UNSUPPORTED_OWNERSHIP` may have been borrowed, nearest first.
+///
+/// For a variable it is its `let`, or a line that sets it later. For an `if` or `match` over several lines it is one of its branches.
+pub fn origins(lines: Vec<str>, spot: Spot) -> Vec<Spot> {
+    let found: Vec<Spot> = []
+    if spot.line == 0 || spot.line > lines.len() || spot.column == 0 { return found }
+    let line = lines[spot.line - 1].clone()
+    let (from, to) = (spot.column - 1, spot.column - 1)
+    while to < line.len() && is_word(line.byte(to)) { to += 1 }
+    let word = line[from..to].clone()
+    if word == "if" || word == "match" {
+        let indent = line.len() - line.trim_start().len()
+        for i in spot.line..lines.len() {
+            let body = lines[i].trim_start()
+            let deep = lines[i].len() - body.len()
+            if deep < indent || (deep == indent && !body.starts_with("}")) { break }
+            if deep > indent { found.push(Spot { line: i + 1, column: deep + 1 }) }
+            else if !body.ends_with("{") { break }
+        }
+        return found
+    }
+    // The compiler points at the variable, or at the value in its `let`.
+    let name = if line.trim_start().starts_with("let ") { between(line, "let ", " = ") ?? word } else { word }
+    if name.is_empty() { return found }
+    let set: Option<u64> = .None
+    for back in 0..spot.line {
+        let above = lines[spot.line - 1 - back].clone()
+        if above.trim_start().starts_with("let $name = ") { set = .Some(spot.line - back); break }
+        if is_at_edge(above) { break }
+    }
+    let .Some(first) = set else { return found }
+    for i in first - 1..lines.len() {
+        let body = lines[i].trim_start()
+        if is_at_edge(lines[i]) { break }
+        for start in ["let $name = ", "$name = "] {
+            if body.starts_with(start) { found.push(Spot { line: i + 1, column: lines[i].len() - body.len() + start.len() + 1 }) }
+        }
+    }
+    found
+}
+
+/// Whether a line starts where a function does, and so begins or ends one.
+priv fn is_at_edge(line: str) -> bool { !line.is_empty() && line.byte(0) != ' ' && line.byte(0) != '\t' }
 
 priv fn add_candidate(mut found: Vec<str>, line: str, changed: Option<str>) {
     if changed is .Some(text) {
@@ -44,10 +99,21 @@ priv fn add_candidate(mut found: Vec<str>, line: str, changed: Option<str>) {
 
 priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
 
+/// Whether a name such as `MOST_USED` begins at `i`. A type's name has small letters too.
+priv fn is_constant(line: str, i: u64) -> bool {
+    let end = i
+    while end < line.len() && is_word(line.byte(end)) {
+        let c = line.byte(end)
+        if c >= 'a' && c <= 'z' { return false }
+        end += 1
+    }
+    end > i + 1 && line.byte(i) >= 'A' && line.byte(i) <= 'Z'
+}
+
 /// Whether a value such as `p.mesh`, `f.items[i]` or `..s` begins at `i`.
 priv fn starts_path(line: str, i: u64) -> bool {
     let c = line.byte(i)
-    if !((c >= 'a' && c <= 'z') || c == '_') { return false }
+    if !((c >= 'a' && c <= 'z') || c == '_' || is_constant(line, i)) { return false }
     if i == 0 { return true }
     let before = line.byte(i - 1)
     if is_word(before) || before == '"' || before == '$' { return false }

@@ -137,6 +137,86 @@ pub struct Screen { pub name: str, pub scale: u64 }
 pub fn doubled(move s: Screen) -> Screen { Screen { scale: s.scale * 2, ..s } }
 ```
 
+## Text that is sometimes borrowed
+
+Since 0.0.27, one name can't stand for borrowed text on one path and new text on another. Blood says
+`unsupported ownership`, and often points at a later use of the name, not at the borrowed text.
+
+```blood 0.0.26=pass 0.0.28=unsupported_ownership before=sometimes
+namespace labels
+
+priv const NAMES: [str; 3] = ["a", "b", "ab"]
+
+pub fn joined(n: u64) -> str {
+    let out = NAMES[n]
+    for i in 0..n { out = "${NAMES[i]}.$out" }
+    out
+}
+
+pub fn first(all: Vec<str>) -> str {
+    let shown = if all.len() > 0 { all[0] } else { "none of ${all.len()}" }
+    "first: $shown"
+}
+
+pub fn last(all: Vec<str>) -> str {
+    let shown = if all.len() > 0 {
+        all[all.len() - 1]
+    } else {
+        "none of ${all.len()}"
+    }
+    "last: $shown"
+}
+
+pub fn folder(path: str) -> str {
+    let out = ""
+    if path == "/" { out = "root of $path" }
+    else {
+        let end = std.text.rfind(path, "/") catch { std.NotFound => return "" }
+        out = path[..end]
+    }
+    out
+}
+```
+
+**Best:** write `.clone()` on the borrowed text, where the variable gets it, or in the branch that has it. That copies only what was
+borrowed, and not the text made from it. Bloodbump does this for you.
+
+```blood 0.0.26=pass 0.0.28=pass after=sometimes
+namespace labels
+
+priv const NAMES: [str; 3] = ["a", "b", "ab"]
+
+pub fn joined(n: u64) -> str {
+    let out = NAMES[n].clone()
+    for i in 0..n { out = "${NAMES[i]}.$out" }
+    out
+}
+
+pub fn first(all: Vec<str>) -> str {
+    let shown = if all.len() > 0 { all[0].clone() } else { "none of ${all.len()}" }
+    "first: $shown"
+}
+
+pub fn last(all: Vec<str>) -> str {
+    let shown = if all.len() > 0 {
+        all[all.len() - 1].clone()
+    } else {
+        "none of ${all.len()}"
+    }
+    "last: $shown"
+}
+
+pub fn folder(path: str) -> str {
+    let out = ""
+    if path == "/" { out = "root of $path" }
+    else {
+        let end = std.text.rfind(path, "/") catch { std.NotFound => return "" }
+        out = path[..end].clone()
+    }
+    out
+}
+```
+
 ## An enum has a new case
 
 A release can add a case to one of Blood's enums. A `match` that names every case is then refused. In 0.0.24

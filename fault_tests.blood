@@ -44,3 +44,8 @@ test "one cause reads the same wherever the compiler found it" {
     assert a[0].owner == "a:a.run"
     assert a[0].line == 1
 }
+
+test "a refusal without a code still has a name and a place" {
+    let found = Fault.parse_all("[access] unsupported ownership: a value that is kept must be owned (own:own.joined) at own.blood:8:5 (expr 25)\n --> own.blood:8:5")
+    assert found == [Fault { code: UNSUPPORTED_OWNERSHIP, message: "a value that is kept must be owned", owner: "own:own.joined", file: "own.blood", line: 8 }]
+}

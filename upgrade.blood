@@ -760,7 +760,14 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
         let original = std.sys.Fs.read_text(path)?
         let lines = original.split("\n")
         let solved = false
-        for spot in spots(left[at].text, target.file) {
+        let places = spots(left[at].text, target.file)
+        if target.code == UNSUPPORTED_OWNERSHIP && !places.is_empty() {
+            // Copying a value where it is borrowed is cheaper than copying what is made from it.
+            let first = origins(lines, places[0])
+            first.append_move(places)
+            places = first
+        }
+        for spot in places {
             if solved || spot.line > lines.len() { continue }
             let line = lines[spot.line - 1].clone()
             let walked = is_walked(target, left[at].text)
@@ -1006,6 +1013,9 @@ priv fn see(entries: Vec<str>) -> str {
 /// How to fix a problem. Only advice seen to work on real projects is specific.
 pub fn advice(f: Fault) -> str {
     let (code, message) = (f.code.clone(), f.message.clone())
+    if code == UNSUPPORTED_OWNERSHIP {
+        return "One path gives text that is only borrowed, such as a constant or an item of a list, and another gives new text. Write `.clone()` on the borrowed one: where the variable gets it, or in that branch of the `if` or `match`.${see(["Text that is sometimes borrowed"])}"
+    }
     if may_need_clone(code) || code == "live_view" {
         let more = if code == "view_escapes" { see(["Keep part of a list's items", "Copy the rest of a struct", "Keep a generic value"]) } else { "" }
         return "An owned part is taken from a value that is only borrowed. If its type is a type parameter, add the bound `std.Storable` to that, as in `<T: Trait + std.Storable>`. Otherwise copy the part with `.clone()` where it is stored, returned or passed on, or take the owner with `move`.${more}"

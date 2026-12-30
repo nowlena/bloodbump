@@ -62,3 +62,24 @@ test "another run is asked for only when this one got somewhere and left edits u
     assert !can_go_on(0, 0, true, true) && !can_go_on(0, 1, true, false)
     assert !can_go_on(3, 3, false, false)
 }
+
+test "a borrowed value is looked for where the variable was set, or in a branch" {
+    let code = "fn a() -> str {\n    let out = LABELS[n]\n    for _ in 0..n { out = \"x$$out\" }\n    out\n}\nfn b() {\n    let raw = if n > 0 {\n        all[n]\n    } else {\n        \"$$n\"\n    }\n    go(raw)\n}".split("\n")
+    assert origins(code, Spot { line: 4, column: 5 }) == [Spot { line: 2, column: 15 }]
+    let later: Vec<str> = ["fn a(path: str) -> str {", "    let folder = \"\"", "    if b { folder = c }", "    folder = path[..2]", "    folder", "}", "    folder = other"]
+    assert origins(later, Spot { line: 2, column: 18 }) == [Spot { line: 2, column: 18 }, Spot { line: 4, column: 14 }]
+    assert origins(later, Spot { line: 5, column: 5 }) == [Spot { line: 2, column: 18 }, Spot { line: 4, column: 14 }]
+    assert clone_candidates(later[3], 14)[0] == "    folder = path[..2].clone()"
+    assert clone_candidates(code[1], 15)[0] == "    let out = LABELS[n].clone()"
+    assert origins(code, Spot { line: 7, column: 15 }) == [Spot { line: 8, column: 9 }, Spot { line: 10, column: 9 }]
+    assert clone_candidates(code[7], 9)[0] == "        all[n].clone()"
+    // Another function's variable is a different one.
+    assert origins(code, Spot { line: 12, column: 8 }) == [Spot { line: 7, column: 15 }]
+    assert origins(["let raw = 1", "fn b() {", "    go(raw)"], Spot { line: 3, column: 8 }).is_empty()
+}
+
+test "a constant can be copied, and a type's name cannot" {
+    assert clone_candidates("    let shown = if n > 0 { LABELS[n] } else { \"$$n\" }", 17).contains("    let shown = if n > 0 { LABELS[n].clone() } else { \"$$n\" }")
+    assert clone_candidates("    let folder = \"\"", 18) == ["    let folder = \"\".clone()"]
+    for text in clone_candidates("    let kind = if a { Kind.Small } else { b }", 16) { assert !text.contains("Small.clone()") }
+}
