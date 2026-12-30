@@ -1,0 +1,91 @@
+namespace bloodbump
+
+const ALONE: str = "Package {\n    name: \"app\"\n    caps: [.Clock, .Fs, .Stdio]\n    deps: [\n        Dep { name: \"sql.sqlite\", source: .Blood, caps: [.Clock, .Fs, .Stdio] }\n    ]\n    grants: [Grant { via: [\"sql.sqlite\", \"bsqlite\"], source: .Blood, caps: [.Clock, .Fs, .Stdio] }]\n}\n"
+
+const LIMIT: str = "pkg: package.blood: cannot grant 'bsqlite' capability '.Random': package 'app' own caps ceiling does not include '.Random'"
+
+const BOTH: str = "pkg: authority approval required (no files modified)\n  transitive dependency 'bsqlite' (via sql.sqlite -> bsqlite) requires caps: [.Random]\n    grants:   Grant { via: [\"sql.sqlite\", \"bsqlite\"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }\n  direct dependency 'sql.sqlite' requires caps: [.Random]\n    manifest: Dep { name: \"sql.sqlite\", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }\n    flags:    --caps Clock,Fs,Random,Stdio"
+
+test "the limit of the package itself is raised first" {
+    let .Some((asks, texts)) = asked_edits(LIMIT, [("package.blood", ALONE)]) else { assert false; return }
+    assert keys_of(asks) == ["bsqlite:.Random"]
+    assert asks[0].line == 3 && asks[0].before == "caps: [.Clock, .Fs, .Stdio]" && asks[0].after == "caps: [.Clock, .Fs, .Random, .Stdio]"
+    assert texts[0].1 == ALONE.replace("\"app\"\n    caps: [.Clock, .Fs, .Stdio]", "\"app\"\n    caps: [.Clock, .Fs, .Random, .Stdio]")
+}
+
+test "an entry and a grant each get the permission" {
+    let .Some((asks, texts)) = asked_edits(BOTH, [("package.blood", ALONE)]) else { assert false; return }
+    assert keys_of(asks) == ["bsqlite:.Random", "sql.sqlite:.Random"]
+    assert texts[0].1.contains("source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }\n    ]")
+    assert texts[0].1.contains("\"bsqlite\"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]")
+    assert texts[0].1.contains("\"app\"\n    caps: [.Clock, .Fs, .Stdio]")
+}
+
+test "a grant that is missing is the one Blood prints" {
+    let bare = "Package {\n    name: \"app\"\n    deps: [Dep { name: \"sql.sqlite\", source: .Blood }]\n    grants: []\n}\n"
+    let .Some((asks, texts)) = asked_edits(BOTH, [("package.blood", bare)]) else { assert false; return }
+    assert asks.len() == 2
+    assert texts[0].1.contains("grants: [Grant { via: [\"sql.sqlite\", \"bsqlite\"], source: .Blood, caps: [.Random] }]")
+    assert texts[0].1.contains("Dep { name: \"sql.sqlite\", source: .Blood, caps: [.Random] }")
+}
+
+test "a grant goes in the workspace, and an entry in the package that has it" {
+    let member = "Package {\n    name: \"db\"\n    deps: [Dep { name: \"bsqlite\", source: .Blood, caps: [.Fs] }]\n    test_deps: [Dep { name: \"csv\", source: .Blood, caps: [] }]\n}\n"
+    let files: Vec<(str, str)> = [("workspace.blood", "Workspace {\n    members: [\"db\"]\n    grants: []\n}\n"), ("db/package.blood", member)]
+    let said = "  direct dependency 'csv' [test] in db/package.blood requires caps: [.Clock]\n  direct dependency 'bsqlite' in db/package.blood requires caps: [.Random]\n${BOTH.lines()[1]}\n${BOTH.lines()[2]}"
+    let .Some((asks, texts)) = asked_edits(said, files) else { assert false; return }
+    assert [a.file.clone() for a in asks] == ["db/package.blood", "db/package.blood", "workspace.blood"]
+    assert texts[1].1.contains("caps: [.Clock] }]\n}") && texts[1].1.contains("caps: [.Fs, .Random]")
+    assert texts[0].1.contains("bsqlite")
+    // A test's permission is never given to the code.
+    assert asked_edits("  direct dependency 'bsqlite' [test] in db/package.blood requires caps: [.Net]", files) is .None
+}
+
+test "native code and other messages are left to a person" {
+    let files: Vec<(str, str)> = [("package.blood", ALONE)]
+    assert asked_edits("  direct dependency 'sql.sqlite' requires caps: [.Env], allow_ffi: true (ffi (0 c_sources, 0 libs))", files) is .None
+    assert asked_edits("pkg: official package 'log.otlp' not found in workspace.blood", files) is .None
+    // It is there already, so the same edit would never end.
+    assert asked_edits("  direct dependency 'sql.sqlite' requires caps: [.Fs]", files) is .None
+}
+
+test "a permission keeps the list's order and style" {
+    assert with_cap("caps: []", ".Fs") == .Some("caps: [.Fs]")
+    assert with_cap("caps: [.Fs, .Net]", ".Clock") == .Some("caps: [.Clock, .Fs, .Net]")
+    assert with_cap("caps: [\n    .Fs,\n]", ".Net") == .Some("caps: [\n    .Fs, .Net,\n]")
+    assert with_cap("caps: [.Fs]", ".Fs") is .None
+}
+
+test "only exact permissions can be approved" {
+    let good: Option<Vec<str>> = try approvals_in("bsqlite:.Random, sql.sqlite:.Fs")
+    assert good == .Some(["bsqlite:.Random", "sql.sqlite:.Fs"])
+    for bad in ["bsqlite", "bsqlite:Random", ":.Random", "bsqlite:.", "all"] {
+        let read: Option<Vec<str>> = try approvals_in(bad)
+        assert read is .None
+    }
+}
+
+test "what was not approved is named, and the command holds all of it" {
+    let .Some((asks, _)) = asked_edits(BOTH, [("package.blood", ALONE)]) else { assert false; return }
+    let r = needs_approval("0.0.26", "0.0.28", asks, ["sql.sqlite:.Random"])
+    assert r.exit_code() == 1
+    assert r.next.contains("given them: `bsqlite:.Random`. ")
+    assert r.next.contains("`--approve bsqlite:.Random,sql.sqlite:.Random`")
+}
+
+test "a package of the project takes what another one hands on" {
+    let files: Vec<(str, str)> = [("package.blood", ALONE), ("probe/package.blood", "Package {\n    name: \"probe\"\n    caps: [.Clock, .Fs]\n    deps: [Dep { name: \"db\", caps: [.Fs] }]\n}\n")]
+    let said = "pkg: probe/package.blood: probe/package.blood: dependency 'db' requires capability .Random, not granted in Dep { name: \"db\", caps: [...] }"
+    let .Some((asks, texts)) = asked_edits(said, files) else { assert false; return }
+    assert keys_of(asks) == ["db:.Random"] && asks.len() == 1
+    assert texts[1].1.contains("caps: [.Fs, .Random] }]") && texts[1].1.contains("\n    caps: [.Clock, .Fs]\n") && texts[0].1 == ALONE
+    let .Some((both, more)) = asked_edits("$said and exceeding own caps ceiling", files) else { assert false; return }
+    assert both.len() == 2 && more[1].1.contains("\n    caps: [.Clock, .Fs, .Random]\n")
+}
+
+test "a limit for tests is raised for tests only" {
+    let orm = "Package {\n    name: \"orm\"\n    test_deps: [Dep { name: \"sql.sqlite\", source: .Blood, caps: [.Fs] }]\n    caps: [.Clock]\n    test_caps: [.Clock, .Fs]\n}\n"
+    let said = "pkg: orm/package.blood: dependency 'sql.sqlite' requires capability '.Random', which exceeds package 'orm' own caps/test_caps ceiling"
+    let .Some((_, texts)) = asked_edits(said, [("orm/package.blood", orm.clone())]) else { assert false; return }
+    assert texts[0].1 == orm.replace("test_caps: [.Clock, .Fs]", "test_caps: [.Clock, .Fs, .Random]")
+}

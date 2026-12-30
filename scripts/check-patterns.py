@@ -8,6 +8,8 @@ The line that opens an example says how it goes on each version:
 `pass` means that it compiles and its tests pass. `test-fails` means that it compiles and a test fails.
 `package-gone` means that Blood no longer has a package it lists.
 `manifest-refused` means that Blood can't read its package.blood.
+`needs-approval` means that a package needs a permission that the project has not given it. `approve=PERMISSION` is what
+Bloodbump is given to fix it, after a run without it has stopped and changed nothing.
 Anything else is the compiler's code for the refusal. With `before=NAME`, Bloodbump must turn the example
 into the one marked `after=NAME`. A line such as `// file: lib/package.blood` starts another file.
 
@@ -71,6 +73,7 @@ def outcome(code, version):
             if locked.returncode:
                 said = locked.stdout + locked.stderr
                 if "official package" in said and "not found" in said: return "package-gone"
+                if "authority approval required" in said: return "needs-approval"
                 return "manifest-refused" if re.search(r"package\.blood: \d+:\d+: ", said) else "lock failed: " + said[-400:]
         answer = json.loads(run(folder, version, "blood", "check", "--json", "--all-errors").stdout)
         if not answer["ok"]:
@@ -81,7 +84,7 @@ def outcome(code, version):
         return "pass" if run(folder, version, "blood", "test").returncode == 0 else "test-fails"
 
 
-def upgraded(code, old, new):
+def upgraded(code, old, new, approve):
     with tempfile.TemporaryDirectory() as folder:
         write(folder, code)
         git = ["git", "-c", "user.name=check", "-c", "user.email=check@example.invalid"]
@@ -90,7 +93,13 @@ def upgraded(code, old, new):
             run(folder, old, "blood", "pkg", "lock").check_returncode()
         for args in (["init", "-q", "."], ["add", "-A"], ["commit", "-q", "-m", "Start"]):
             subprocess.run(git + args, cwd=folder, check=True, capture_output=True)
-        out = run(folder, new, TOOL, "upgrade", "--from", old, "--to", new, "--no-test", "--json").stdout
+        command = [TOOL, "upgrade", "--from", old, "--to", new, "--no-test", "--json"]
+        if approve:
+            status = json.loads(run(folder, new, *command).stdout)["status"]
+            changed = run(folder, new, "git", "status", "--porcelain").stdout
+            if status != "needs_approval" or changed: return f"{status} without approval", changed
+            command += ["--approve", approve]
+        out = run(folder, new, *command).stdout
         added = run(folder, new, "git", "ls-files", "--others", "--exclude-standard", "--", "*.blood").stdout
         return json.loads(out)["status"], {n: pathlib.Path(folder, n).read_text() for n in [*files(code), *added.split()]}
 
@@ -122,7 +131,7 @@ def main():
                 jobs.append((line, f"on {v}", words[v], pool.submit(outcome, code, v)))
             if "before" in words:
                 want = ("passes", files(after[words["before"]]))
-                jobs.append((line, "upgraded by Bloodbump", want, pool.submit(upgraded, code, versions[0], versions[-1])))
+                jobs.append((line, "upgraded by Bloodbump", want, pool.submit(upgraded, code, versions[0], versions[-1], words.get("approve"))))
     for line, what, want, job in jobs:
         got = job.result()
         if got != want:

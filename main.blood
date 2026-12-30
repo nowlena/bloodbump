@@ -25,6 +25,8 @@ pub struct UpgradeOptions {
     json: bool,
     @cli.Command(help: "Skip `blood test`")
     no_test: bool,
+    @cli.Command(help: "Permissions to give, such as `bsqlite:.Random`, with commas between")
+    approve: Option<str>,
     @cli.Command(help: "Upgrade even with uncommitted changes")
     allow_dirty: bool,
 }
@@ -150,7 +152,7 @@ priv fn run_upgrade(opts: UpgradeOptions) -> u8 needs { std.sys.Clock, std.sys.F
         if from != to && pin == .Some(to.clone()) {
             fail Refusal { why: "The project already pins Blood $to. If you changed that by hand, change it back to $from first. If its code is already on $to, run this again without `--from`." }
         }
-        upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty })?
+        upgrade(dir, from, to, Choices { run_tests: !opts.no_test, allow_dirty: opts.allow_dirty, approved: approvals_in(opts.approve.clone() ?? "")? })?
     } catch {
         Refusal { why, trace } => Upgrade.stopped(Refusal { why, trace }, from, to)
         std.sys.IoError { path, kind } => Upgrade.stopped(Refusal { why: io_reason(path, kind) }, from, to)

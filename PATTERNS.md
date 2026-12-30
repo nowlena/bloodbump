@@ -9,7 +9,8 @@ Only proven fixes are here. `scripts/check-patterns.py` runs every example on th
 and on the version that Bloodbump itself uses.
 Where an entry says that Bloodbump does it for you, the script also checks that Bloodbump writes that same
 code. The line that opens each example records the result: `pass`, `test-fails`, `package-gone` when Blood no
-longer has a package it lists, `manifest-refused` when it can't read `package.blood`, or the compiler's code.
+longer has a package it lists, `manifest-refused` when it can't read `package.blood`,
+`needs-approval` when a package needs a permission that it hasn't been given, or the compiler's code.
 
 | The compiler says | Go to |
 |---|---|
@@ -28,6 +29,7 @@ longer has a package it lists, `manifest-refused` when it can't read `package.bl
 | `type_mismatch` with `walk` | [List files with `walk`](#list-files-with-walk) |
 | `unbound_name` for `http.FetchRequest`, `http.Pool` and the like | [Send a request with the new HTTP client](#send-a-request-with-the-new-http-client) |
 | `Grant needs a field 'source'` | [Say where a granted package comes from](#say-where-a-granted-package-comes-from) |
+| `authority approval required`, or `own caps ceiling` | [Approve a permission that a package now needs](#approve-a-permission-that-a-package-now-needs) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
@@ -915,6 +917,42 @@ Package {
     version: "0.1.0"
     deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
     grants: [Grant { via: ["tui", "terminal"], source: .Blood, caps: [.Env], allow_ffi: true }]
+}
+// file: notes.blood
+namespace notes
+
+pub fn count(all: Vec<str>) -> u64 { all.len() }
+```
+
+## Approve a permission that a package now needs
+
+A new version of a package can need a permission that its older version didn't. Since 0.0.27, `bsqlite` and `sql.sqlite`
+need `.Random`. Blood doesn't update any package until the project gives it.
+
+```blood 0.0.26=pass 0.0.28=needs-approval before=permission approve=bsqlite:.Random
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}
+// file: notes.blood
+namespace notes
+
+pub fn count(all: Vec<str>) -> u64 { all.len() }
+```
+
+**First, decide whether the package should have it.** This is a choice for whoever is responsible for the project, not a
+mistake in the code. Then add it to the package's `Dep`. If another package brings it in, add it to its `Grant`. If the
+package that uses it has its own `caps`, add it there too, because it can't hand on what it lacks itself. Bloodbump
+stops and lists these lines, and writes them only when you run it again with `--approve bsqlite:.Random`.
+
+```blood 0.0.26=pass 0.0.28=pass after=permission
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
 }
 // file: notes.blood
 namespace notes

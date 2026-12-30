@@ -29,6 +29,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `main.blood` | Command line |
 | `upgrade.blood` | `status` and `upgrade`: steps, JSON output, advice |
 | `declare.blood` | Lists packages in `package.blood` that the code uses, and says where granted ones come from. Never approves a new permission |
+| `approve.blood` | Permissions that packages need on the new version. Finds the lines that give them, and leaves them only when `--approve` names them |
 | `bounds.blood` | Adds the bound `std.Storable` to generic code, and to its callers |
 | `writers.blood` | Finds the function that stores a generic value, when a refused line only calls it |
 | `replaced.blood` | Types and methods that a release replaced with ones that do the same, compared by hand |
