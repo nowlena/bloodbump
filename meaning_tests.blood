@@ -67,6 +67,15 @@ test "a change is reported only to a project that uses it and passes that releas
     assert silent_changes(files, "0.0.23", "0.0.30", []).len() == 1
 }
 
+test "a text size read or written in the old unit is reported" {
+    let code = "pub fn points(run: ui.engine.TextRun) -> f32 { run.size_milli.to_f64().to_f32() / 16.0 }\nlet r = ui.engine.TextRun { size_milli: 192, ..old }\nlet size_milli = 3\nlet t = my.size_millis\n"
+    let found = silent_changes([("a.blood", code.clone())], "0.0.25", "0.0.26", [])
+    assert found.len() == 1
+    assert found[0].message.contains("counts 1/64 pt")
+    assert [p.line for p in found[0].places] == [1, 2]
+    assert silent_changes([("a.blood", code)], "0.0.26", "0.0.28", []).is_empty()
+}
+
 test "Blood's own notes are used when they are about what a name does" {
     let files: Vec<(str, str)> = [("a.blood", "a.status(x)\na.gone(x)\na.bound(x)\n")]
     let notes: Vec<Note> = [

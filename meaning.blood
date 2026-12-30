@@ -29,6 +29,10 @@ priv fn known_changes() -> Vec<Change> {
             since: "0.0.26", names: ["std.hash.wyhash", "std.hash.WyHash"],
             message: "Since 0.0.26, `wyhash` gives different numbers for the same input. If any were saved, sent to another program or written into a test, compute them again.",
         },
+        Change {
+            since: "0.0.26", names: [".size_milli", "size_milli:"],
+            message: "Since 0.0.26, `size_milli` in `ui.engine.TextRun` and `ui.engine.IconRun` counts 1/64 pt. Before, it counted 1/16 pt: a 12 pt run held 192, and now holds 768. Code that divides it by 16 gets a size four times too large. Divide by 64 instead, and check code that writes it.",
+        },
     ]
 }
 

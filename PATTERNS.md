@@ -36,7 +36,7 @@ longer has a package it lists, `manifest-refused` when it can't read `package.bl
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
 | `service_wiring` at an exported function | [Call an exported function](#call-an-exported-function) |
-| Nothing: a test fails | [Shortcuts while typing](#shortcuts-while-typing), [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays) |
+| Nothing: a test fails | [Shortcuts while typing](#shortcuts-while-typing), [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays), [Sizes of text and icon runs](#sizes-of-text-and-icon-runs) |
 
 ## Keep part of a list's items
 
@@ -1734,6 +1734,40 @@ test "the top layer lists every port" {
 ```
 
 Bloodbump lists each place that reads TOML.
+
+## Sizes of text and icon runs
+
+Since 0.0.26, `size_milli` in `ui.engine.TextRun` and `ui.engine.IconRun` counts 1/64 pt. Before, it counted 1/16 pt:
+a 12 pt run held 192, and now holds 768. It compiles.
+
+```blood 0.0.25=pass 0.0.26=test-fails
+namespace sizes
+// package.blood: deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+
+pub fn points(run: ui.engine.TextRun) -> f32 { run.size_milli.to_f64().to_f32() / 16.0 }
+
+test "a 12 pt run" {
+    let r = ui.Rect { x: 0.0, y: 0.0, w: 100.0, h: 20.0 }
+    assert points(ui.engine.text_run(r, r, 0, 5, 12.0, 0, 0, 0, 0, 0, 255)) == 12.0
+}
+```
+
+**Best:** divide by 64 on the new version, and check code that writes `size_milli`. `ui.engine.text_run` and
+`ui.engine.icon_run` take the size in points on every version.
+
+```blood 0.0.26=pass
+namespace sizes
+// package.blood: deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+
+pub fn points(run: ui.engine.TextRun) -> f32 { run.size_milli.to_f64().to_f32() / 64.0 }
+
+test "a 12 pt run" {
+    let r = ui.Rect { x: 0.0, y: 0.0, w: 100.0, h: 20.0 }
+    assert points(ui.engine.text_run(r, r, 0, 5, 12.0, 0, 0, 0, 0, 0, 255)) == 12.0
+}
+```
+
+Bloodbump lists each place that reads or writes `size_milli`.
 
 ## Shortcuts while typing
 
