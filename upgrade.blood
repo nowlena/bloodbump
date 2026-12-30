@@ -816,10 +816,17 @@ priv fn release_rules(from: str, version: str) -> str needs { std.sys.Fs, std.sy
     home.args = ["-c", "printf %s \"$$HOME\""]
     let folder = "${std.sys.Process.run_status(home)?.stdout}/.blood/toolchains/v$version/share/migrations"
     if !std.sys.Fs.exists(folder)? { return found }
+    // From the oldest release to the newest, so that what is said last is what holds now.
+    let releases: Vec<str> = []
     for entry in std.sys.Fs.list(folder)? {
         if !entry.name.starts_with("to-") || !entry.name.ends_with(".blood") { continue }
-        if crosses(from, version, entry.name[3..entry.name.len() - 6].clone()) { found.push("${std.sys.Fs.read_text(std.path.join(folder, entry.name))?}\n") }
+        let release = entry.name[3..entry.name.len() - 6].clone()
+        if !crosses(from, version, release) { continue }
+        releases.push(release)
+        let at = releases.len() - 1
+        while at > 0 && is_newer(releases[at - 1], releases[at]) { releases.swap(at - 1, at); at -= 1 }
     }
+    for r in releases { found.push("${std.sys.Fs.read_text(std.path.join(folder, "to-$r.blood"))?}\n") }
     found
 }
 

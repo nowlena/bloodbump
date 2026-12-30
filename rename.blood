@@ -187,13 +187,13 @@ pub fn Note.for_method(message: str, notes: Vec<Note>, rules: Vec<Rename>) -> Op
     .None
 }
 
-/// The note about the longest name that the refused line in `detail` uses.
+/// The note about the longest name that the refused line in `detail` uses. Of several, the last one, from the newest release.
 pub fn Note.for_problem(detail: str, notes: Vec<Note>) -> Option<Note> {
     let code = shown_line(detail)
     let best: Option<Note> = .None
     let longest: u64 = 0
     for n in notes {
-        if n.symbol.len() <= longest || !n.symbol.contains(".") { continue }
+        if n.symbol.len() < longest || !n.symbol.contains(".") { continue }
         // Renaming the name to something else changes the line only where it is used whole.
         if (Rename { from: n.symbol.clone(), to: "?" }).apply(code) != code { longest = n.symbol.len(); best = .Some(n.clone()) }
     }

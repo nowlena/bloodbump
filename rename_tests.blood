@@ -55,6 +55,9 @@ test "Blood's note about the name on the refused line is found" {
     let found = Note.for_problem("[check] rejected x\n  --> a.blood:3:9\n   |\n3 | let o = walk.Options.new(roots)", notes)
     assert found is .Some(n) && n.symbol == "walk.Options.new"
     assert Note.for_problem("  --> a.blood:3:9\n3 | let o = my.walk.Options2()", notes).is_none()
+    // A name can change in several releases, and the newest one is what the compiler refuses.
+    let twice: Vec<Note> = [Note { symbol: "sql.sqlite.Open", message: "old" }, Note { symbol: "sql.sqlite.Open", message: "new" }]
+    assert Note.for_problem("  --> a.blood:3:9\n3 | provide { sql.sqlite.Open(path) }", twice) is .Some(n) && n.message == "new"
 }
 
 test "names in comments and texts are left alone" {
