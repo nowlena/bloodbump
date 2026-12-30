@@ -132,44 +132,60 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: 
         let asked = lacks_storable(target)
         if (target.code != code && asked.is_none()) || !is_inside(target.file) || is_under(target.file, copies) { continue }
         let text = std.sys.Fs.read_text(std.path.join(dir, target.file))?
-        let solved = false
+        let places: Vec<Writer> = []
         for s in signatures_around(text, target.line) {
             for p in s.params {
-                if solved { break }
                 let name = p.split(":")[0].trim()
                 if asked is .Some(only) && only != name { continue }
-                let line = text.split("\n")[s.line - 1].clone()
-                let .Some(edited) = s.with_storable(line, name) else { continue }
-                if std.sys.Clock.now() >= until { cut = true; return left }
-                tries += 1
-                std.sys.Stdio.eprintln("trying std.Storable on $name in ${target.file}:${s.line}")
-                let undo = Undo { files: [] }
-                undo.write(dir, target.file, with_line(text, s.line, edited))?
-                let now = spread(dir, version, target, left, copies, until, mut undo) catch {
-                    e => { restore(dir, undo.files)?; fail e }
-                }
-                if now is .Some(after) {
-                    for (file, before) in undo.files { repairs.append_move(changed_lines(file, (before.clone(), std.sys.Fs.read_text(std.path.join(dir, file))?), "bound")) }
-                    std.sys.Stdio.eprintln("required owned values for $name in ${target.file}:${s.line}")
-                    left = after.clone()
-                    solved = true
-                }
-                else { restore(dir, undo.files)? }
-                settle(dir)?
-                // An attempt that time cut short was not tried in full.
-                if !solved && std.sys.Clock.now() >= until { cut = true; return left }
+                places.push(Writer { file: target.file.clone(), line: s.line, name })
             }
         }
-        if solved { at = 0 }
+        // The function around it is tried first, since that changes the least. Then those it calls.
+        if asked.is_none() { places.append_move(writers_called(sources(dir)?, target.file, target.line)) }
+        for w in places {
+            if is_under(w.file, copies) { continue }
+            let before = std.sys.Fs.read_text(std.path.join(dir, w.file))?
+            let line = before.split("\n")[w.line - 1].clone()
+            let .Some(s) = Signature.parse(line, w.line) else { continue }
+            let .Some(edited) = s.with_storable(line, w.name) else { continue }
+            if std.sys.Clock.now() >= until { cut = true; return left }
+            tries += 1
+            std.sys.Stdio.eprintln("trying std.Storable on ${w.name} in ${w.file}:${w.line}")
+            let undo = Undo { files: [] }
+            undo.write(dir, w.file, with_line(before, w.line, edited))?
+            let now = spread(dir, version, target, left, copies, until, mut undo) catch {
+                e => { restore(dir, undo.files)?; fail e }
+            }
+            if now is .Some(after) {
+                for (file, old) in undo.files { repairs.append_move(changed_lines(file, (old.clone(), std.sys.Fs.read_text(std.path.join(dir, file))?), "bound")) }
+                std.sys.Stdio.eprintln("required owned values for ${w.name} in ${w.file}:${w.line}")
+                left = after.clone()
+                settle(dir)?
+                at = 0
+                break
+            }
+            restore(dir, undo.files)?
+            settle(dir)?
+            // An attempt that time cut short was not tried in full.
+            if std.sys.Clock.now() >= until { cut = true; return left }
+        }
     }
     left
 }
 
 /// Follows a new bound through its callers. Answers with what is left, or none when it doesn't work out.
+///
+/// Most callers are in the same folder, and checking that alone can take two seconds where the whole project takes a minute.
+/// So the folder is checked until it needs no more bounds. Only a check of the whole project says that it worked out.
 priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, copies: Vec<str>, until: u64, mut undo: Undo) -> Option<Vec<Complaint>>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Refusal } {
+    let folder = [f.0.clone() for f in sources(dir)? if folder_of(f.0) == folder_of(target.file)]
+    let is_whole = false
     for _step in 0..BOUND_STEPS {
-        let now = check(dir, version)?
+        if std.sys.Clock.now() >= until { return .None }
+        let now = if is_whole { check(dir, version)? } else { check_files(dir, version, folder)? ?? [] }
+        // More bounds elsewhere don't change what this place is refused for.
+        if now.any({ c => c.fault == target }) { return .None }
         let moved = false
         for c in now {
             let f = c.fault.clone()
@@ -188,17 +204,31 @@ priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, co
                     if s.with_storable(whole, name) is .Some(edited) { undo.write(dir, f.file, with_line(text, s.line, edited))?; moved = true; break }
                 }
             }
-            else { return .None }
+            else if is_whole { return .None }
         }
         if moved {
-            if std.sys.Clock.now() >= until { return .None }
             std.sys.Stdio.eprintln("following it to the code that calls this")
+            // Callers in another folder have callers there too.
+            let edited = [folder_of(e.0) for e in undo.files]
+            folder = [f.0.clone() for f in sources(dir)? if folder_of(f.0) == folder_of(target.file) || edited.contains(folder_of(f.0))]
+            is_whole = false
             continue
         }
-        let same = now.any({ c => c.fault == target })
+        if !is_whole { is_whole = true; continue }
         // The same refusal elsewhere was hidden until now, and gets its own turn.
         let fresh = now.any({ c => c.fault.code != target.code && !before.any({ b => b.fault == c.fault }) })
-        return if same || fresh { .None } else { .Some(now) }
+        return if fresh { .None } else { .Some(now) }
     }
     .None
+}
+
+priv fn folder_of(file: str) -> str { file[..file.len() - base_name(file).len()].clone() }
+
+/// Checks only `files` and what they use. None when Blood can't do that.
+priv fn check_files(dir: str, version: str, files: Vec<str>) -> Option<Vec<Complaint>> needs { std.sys.Process } fails { std.sys.IoError } {
+    let args: Vec<str> = ["check", "--json", "--all-errors"]
+    args.append_move(files.clone())
+    let answer = std.sys.Process.run_status(blood(dir, version, args))?
+    let read: Option<Vec<Complaint>> = try read_check(answer.stdout)
+    read
 }

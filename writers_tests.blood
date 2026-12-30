@@ -1,0 +1,32 @@
+namespace bloodbump
+
+priv fn dots() -> Vec<(str, str)> {
+    [("a/dots.blood", "namespace a\n\n@inline(always)\nfn put8<T: Dot>(mut d: [T], at: u64) { T.eight(mut d, at) }\n\n/// Not `d[0] = x`.\nfn put<T: Dot>(mut d: [T], at: u64) {\n    d[at + 1] = T.of(1)\n}\nfn mid<T: Dot>(\n    mut d: [T], at: u64,\n) {\n    put(mut d, at)\n}\nfn look<T: Dot>(mut d: [T]) -> bool { d[0] == T.of(1) }\nfn count<T: Dot>(d: [T], mut n: u64) { n = 1 }"),
+     ("a/use.blood", "namespace a\n\nfn f<T: Dot>(w: bool, mut d: [T]) {\n    if w { put8(mut d, 0) } else { put(mut d, 0) }\n    mid(mut d, dot_at(d, 1))\n    look(mut d); count(d, mut n)\n    g.more<T>(mut d)\n}"),
+     ("b/more.blood", "fn Box.more<A, T: Dot>(b: Box, mut d: Vec<T>, a: A) { d.push(T.of(1)) }")]
+}
+
+test "the function that writes an element is found, and one that hands the value to a trait is not" {
+    assert writers_called(dots(), "a/use.blood", 4) == [Writer { file: "a/dots.blood", line: 7, name: "T" }]
+}
+
+test "the function that writes is found behind another call, and in another folder" {
+    assert writers_called(dots(), "a/use.blood", 5) == [Writer { file: "a/dots.blood", line: 7, name: "T" }]
+    assert writers_called(dots(), "a/use.blood", 7) == [Writer { file: "b/more.blood", line: 1, name: "T" }]
+}
+
+test "comparing an element, or setting a number, is not writing a generic value" {
+    assert writers_called(dots(), "a/use.blood", 6).is_empty()
+    assert writers_called(dots(), "a/use.blood", 99).is_empty() && writers_called(dots(), "none.blood", 1).is_empty()
+}
+
+test "of two functions with one name, neither is taken" {
+    let all = dots()
+    all.push(("c.blood", "fn put<T>(mut d: [T], x: T) { d[0] = x }"))
+    assert writers_called(all, "a/use.blood", 4).is_empty()
+}
+
+test "a function that calls itself ends the search" {
+    let all: Vec<(str, str)> = [("a.blood", "fn f<T>(mut d: [T]) {\n    f(mut d)\n}")]
+    assert writers_called(all, "a.blood", 2).is_empty()
+}

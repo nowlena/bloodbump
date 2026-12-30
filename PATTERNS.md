@@ -21,6 +21,7 @@ longer has a package it lists, or the compiler's code.
 | `view_escapes` for a value of a generic type | [Keep a generic value](#keep-a-generic-value) |
 | `dot_call` at another method | [Call a method that has a new name](#call-a-method-that-has-a-new-name) |
 | `cannot_mutate_immutable_borrow` in generic code | [Change a generic value](#change-a-generic-value) |
+| The same, although the bound is there | [Change a generic value in a helper](#change-a-generic-value-in-a-helper) |
 | `undeclared_dep` | [Use a package that another one brought in](#use-a-package-that-another-one-brought-in) |
 | `unbound_name`, for a name that moved | [Use a name that moved to another package](#use-a-name-that-moved-to-another-package) |
 | `unbound_name` for `std.bytes.Writer` or `arrow.Int64Builder` and the like | [Build bytes with `Vec<u8>`](#build-bytes-with-vecu8) |
@@ -322,6 +323,53 @@ pub fn read<T: Quick + std.Storable>(n: u64) -> T {
     let x = Quick.blank<T>()
     Quick.fill<T>(mut x, n)
     x
+}
+```
+
+## Change a generic value in a helper
+
+0.0.26 can refuse a call even when the function around it requires `std.Storable`. Here it refuses `put_all` at a call,
+but the value that might be borrowed is stored in `put`.
+
+```blood 0.0.25=pass 0.0.26=cannot_mutate_immutable_borrow before=generic-helper
+namespace dots
+
+pub trait Dot {
+    fn of(x: i32) -> Self
+    fn put_eight(mut d: [Self], at: u64, x: i32)
+}
+
+fn put<T: Dot>(mut d: [T], at: u64, x: i32) { d[at] = T.of(x) }
+
+fn put_row<T: Dot>(mut d: [T], at: u64, x: i32) { T.put_eight(mut d, at, x) }
+
+pub fn put_all<T: Dot>(mut d: [T], rows: u64, whole: bool) {
+    for i in 0..rows {
+        if whole { put_row(mut d, i * 8, 1) } else { put(mut d, i, 1) }
+    }
+}
+```
+
+**Best:** require `std.Storable` in the function that stores the value, then in those that call it. Look for the one
+that has `d[at] = `, `d.push(` or `d = ` with the `mut` argument. It can be several calls away from the line that
+Blood names. A function that only hands the value to a trait, such as `put_row`, doesn't need the bound.
+
+```blood 0.0.25=pass 0.0.26=pass after=generic-helper
+namespace dots
+
+pub trait Dot {
+    fn of(x: i32) -> Self
+    fn put_eight(mut d: [Self], at: u64, x: i32)
+}
+
+fn put<T: Dot + std.Storable>(mut d: [T], at: u64, x: i32) { d[at] = Dot.of<T>(x) }
+
+fn put_row<T: Dot>(mut d: [T], at: u64, x: i32) { T.put_eight(mut d, at, x) }
+
+pub fn put_all<T: Dot + std.Storable>(mut d: [T], rows: u64, whole: bool) {
+    for i in 0..rows {
+        if whole { put_row(mut d, i * 8, 1) } else { put(mut d, i, 1) }
+    }
 }
 ```
 
