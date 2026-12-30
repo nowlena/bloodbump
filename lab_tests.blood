@@ -60,3 +60,19 @@ test "a run that was cut short is never a refusal" {
     assert Outcome.judge(ok, ok, ran(124, partial)) == .Stopped("time limit")
     assert Outcome.judge(ok, ok, ran(143, partial)) == .Stopped("memory limit")
 }
+
+test "a package file that the new version refuses counts as a refusal" {
+    let (ok, stopped) = (ran(0, ""), ran(2, "error: no lock"))
+    let field = Outcome.judge(ok, ran(1, "pkg: ./package.blood: 69:9: Grant needs a field 'source'"), stopped)
+    assert field == .Rejected([Fault { code: "manifest", message: "Grant needs a field 'source'", owner: "", file: "package.blood", line: 69 }])
+    let ceiling = refused_manifest("pkg: db/package.blood: dependency 'bsqlite' requires capability '.Random', which exceeds package 'db' own caps ceiling")
+    assert ceiling is .Some(f) && f.file == "db/package.blood" && f.line == 0
+    assert refused_manifest("authority approval required (no files modified):\n  flags:    --caps Clock,Fs,Random,Stdio") is .Some(_)
+}
+
+test "a missing folder or another project's package file blames nobody" {
+    let (ok, stopped) = (ran(0, ""), ran(2, "error: no lock"))
+    for said in ["pkg: ./workspace.blood: member `std` is not a directory inside the checkout", "pkg: /packages/tree/workspace.blood: 4:25: Grant has no field 'source'", "pkg: `regex 0.1.0` is pinned twice with different hash", "network is down"] {
+        assert Outcome.judge(ok, ran(1, said), stopped) is .SetupFailed(_)
+    }
+}

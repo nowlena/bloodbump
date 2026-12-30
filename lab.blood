@@ -100,8 +100,30 @@ pub fn Outcome.judge(download: std.sys.Output, lock: std.sys.Output, check: std.
     if succeeded(check) { return .Passed }
     let faults = Fault.parse_all("${check.stdout}\n${check.stderr}")
     if faults.any({ f => !f.file.is_empty() }) { return .Rejected(faults) }
+    if !succeeded(lock) && refused_manifest("${lock.stdout}\n${lock.stderr}") is .Some(fault) { return .Rejected([fault]) }
     if !succeeded(lock) { return .SetupFailed("packages: ${last_line(lock)}") }
     .SetupFailed(last_line(check))
+}
+
+/// What Blood refuses in a project's own `package.blood` or `workspace.blood`: a field, or a permission that isn't given.
+///
+/// Since 0.0.27 a project can stop there, before its code is read. A folder or a download that is missing says nothing about Blood.
+pub fn refused_manifest(output: str) -> Option<Fault> {
+    if output.contains("authority approval required") {
+        return .Some(Fault { code: "needs_permission", message: "a package needs a permission that the project does not give it", owner: "", file: "package.blood", line: 0 })
+    }
+    for raw in output.lines() {
+        let line = raw.trim()
+        if !line.starts_with("pkg: ") || line.starts_with("pkg: /") { continue }
+        let halves = std.text.split_once(line[5..].clone(), ".blood: ") catch { std.NotFound => continue }
+        let (file, said) = ("${halves.before.replace("./", "")}.blood", halves.after)
+        if !["needs a field", "has no field", "caps ceiling"].any({ part => said.contains(part) }) { continue }
+        let place = said.split(": ")
+        let at = std.num.parse_u64(place[0].split(":")[0]) ?? 0
+        let message = if at > 0 { said[place[0].len() + 2..].clone() } else { said }
+        return .Some(Fault { code: "manifest", message, owner: "", file, line: at })
+    }
+    .None
 }
 
 priv fn succeeded(run: std.sys.Output) -> bool { run.status is .Code(0) }
