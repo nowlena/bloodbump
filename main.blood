@@ -3,7 +3,7 @@ namespace bloodbump
 
 /// Move a Blood project to a new version of Blood and fix what the new version breaks
 @derive(cli.Command)
-@cli.Command(name: "bloodbump", version: "0.1.4", after_help: "Exit codes: 0 done, 1 work is left, 2 stopped early. `next` in the output says what to do.")
+@cli.Command(name: "bloodbump", version: "0.1.5", after_help: "Exit codes: 0 done, 1 work is left, 2 stopped early. `next` in the output says what to do.")
 pub enum Tool {
     /// Upgrade a project, repair what can be proven, and list what is left
     Upgrade(UpgradeOptions),
