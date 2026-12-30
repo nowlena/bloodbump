@@ -5,7 +5,7 @@ best fix first and says when to use another.
 
 **Every example was checked on Blood 0.0.28.**
 
-Only proven fixes are here. `scripts/check-patterns.py` runs every example on the versions named above it,
+Only proven fixes are here. `scripts/check-patterns.sh` runs every example on the versions named above it,
 and on the version that Bloodbump itself uses.
 Where an entry says that Bloodbump does it for you, the script also checks that Bloodbump writes that same
 code. The line that opens each example records the result: `pass`, `test-fails`, `package-gone` when Blood no

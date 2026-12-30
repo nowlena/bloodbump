@@ -1,0 +1,204 @@
+/// Tries one example: on one version of Blood, or moved by Bloodbump. Each try has a folder of its own.
+namespace bloodbump.patterns
+
+const SECOND: u64 = 1000000000
+
+/// The longest that one run of `blood` or Bloodbump may take.
+const RUN_SECONDS: u64 = 300
+
+/// What Bloodbump left after moving an example: its status, and the example's files, with the `.blood` files it added.
+pub struct Moved { pub status: str, pub files: Vec<(str, str)>, pub changed: str = "" }
+
+/// `program` with the Blood version `version`, in `dir`.
+priv fn with_blood(dir: str, version: str, program: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("env")
+    cmd.args = ["BLOOD_TOOLCHAIN=$version", "BLOOD_JOBS=2", program.clone()]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = RUN_SECONDS * SECOND
+    cmd
+}
+
+priv fn git(dir: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-c", "user.name=check", "-c", "user.email=check@example.invalid"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = RUN_SECONDS * SECOND
+    cmd
+}
+
+priv fn ran(output: std.sys.Output) -> bool { output.status is .Code(0) && !output.timed_out }
+
+/// Writes an example's files into `dir`.
+priv fn write(dir: str, code: str) needs { std.sys.Fs } fails { std.sys.IoError, Wrong } {
+    for (name, text) in files(code)? {
+        let path = "$dir/$name"
+        if name.contains("/") && (try std.path.parent(path)) is .Ok(up) { std.sys.Fs.make_dir_all(up)? }
+        std.sys.write_text(path, text)?
+    }
+}
+
+/// How the example goes on `version`: `pass`, `test-fails`, `package-gone`, `manifest-refused`,
+/// `needs-approval`, or the compiler's codes for what it refuses, with commas between.
+pub fn outcome(code: str, version: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("patterns-")?
+    let got = outcome_in(dir.path(), code, version) catch {
+        std.sys.IoError { path, kind } => "stopped: $path: ${kind.message()}"
+        Wrong { why } => "stopped: $why"
+    }
+    dir.close()?
+    got
+}
+
+priv fn outcome_in(dir: str, code: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Wrong } {
+    write(dir, code)?
+    if code.contains("source: .Blood") {
+        let locked = std.sys.Process.run_status(with_blood(dir, version, "blood", ["pkg", "lock"]))?
+        if !ran(locked) { return lock_refusal("${locked.stdout}${locked.stderr}") }
+    }
+    let checked = std.sys.Process.run_status(with_blood(dir, version, "blood", ["check", "--json", "--all-errors"]))?
+    let answer: Checked = std.json.decode(checked.stdout) catch { std.json.Bad => return "unreadable answer: ${checked.stdout}${checked.stderr}" }
+    if !answer.ok {
+        let codes = refused_codes(answer.diagnostics)
+        return if codes.is_empty() { checked.stdout.trim() } else { std.text.join(codes, ",") }
+    }
+    if !code.split("\n").any({ l => l.starts_with("test \"") }) { return "pass" }
+    let tested = std.sys.Process.run_status(with_blood(dir, version, "blood", ["test"]))?
+    if ran(tested) { "pass" } else { "test-fails" }
+}
+
+/// What `blood check --json` answers, as far as it matters here.
+@derive(std.Json)
+struct Checked { ok: bool, diagnostics: Vec<str> = [] }
+
+/// What `bloodbump upgrade --json` answers, as far as it matters here.
+@derive(std.Json)
+struct Answer { status: str }
+
+/// Why `blood pkg lock` refused an example.
+pub fn lock_refusal(said: str) -> str {
+    if said.contains("official package") && said.contains("not found") { return "package-gone" }
+    if said.contains("authority approval required") { return "needs-approval" }
+    if names_manifest_place(said) { return "manifest-refused" }
+    "lock failed: ${if said.len() > 400 { said[said.floor_char_boundary(said.len() - 400)..].clone() } else { said.clone() }}"
+}
+
+/// Whether `said` has a place in `package.blood`, as in `package.blood: 4:5: `.
+priv fn names_manifest_place(said: str) -> bool {
+    let at: u64 = 0
+    loop {
+        let found = said.find_from("package.blood: ", at) catch { std.NotFound => return false }
+        at = found + 1
+        let rest = said[found + 15..].clone()
+        let line = leading_digits(rest)
+        if line == 0 || line >= rest.len() || rest.byte(line) != ':' { continue }
+        let after = rest[line + 1..].clone()
+        let column = leading_digits(after)
+        if column > 0 && after[column..].starts_with(": ") { return true }
+    }
+}
+
+priv fn leading_digits(text: str) -> u64 {
+    let n: u64 = 0
+    while n < text.len() && text.byte(n) >= '0' && text.byte(n) <= '9' { n += 1 }
+    n
+}
+
+/// The compiler's codes in diagnostics, as in `[E] rejected view_escapes: ...`, sorted and each once.
+/// It prints no code for unsupported ownership, so that one has the name Bloodbump gives it.
+pub fn refused_codes(diagnostics: Vec<str>) -> Vec<str> {
+    let found = Set.new<str>()
+    for line in std.text.join(diagnostics, "\n").split("\n") {
+        let c = rejected_code(line)
+        if !c.is_empty() { found.insert(c) }
+    }
+    if diagnostics.any({ d => d.contains("] unsupported ownership: ") }) { found.insert("unsupported_ownership") }
+    let codes = [c.clone() for c in found.items_view()]
+    codes.sort()
+    codes
+}
+
+/// The code on a line such as `[E] rejected view_escapes: ...`, or `""`.
+priv fn rejected_code(line: str) -> str {
+    if !line.starts_with("[") { return "" }
+    let tag = word_length(line[1..].clone())
+    if tag == 0 || !line[1 + tag..].starts_with("] rejected ") { return "" }
+    let rest = line[tag + 12..].clone()
+    let n = word_length(rest)
+    if n == 0 || !rest[n..].starts_with(":") { return "" }
+    rest[..n].clone()
+}
+
+/// How many letters, digits and underscores `text` starts with.
+priv fn word_length(text: str) -> u64 {
+    let n: u64 = 0
+    while n < text.len() {
+        let c = text.byte(n)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { break }
+        n += 1
+    }
+    n
+}
+
+/// One example to move: the Bloodbump at `tool` moves `code` from `old` to `new`. With `approve`, it first checks
+/// that a run without it stops and changes nothing, then gives it.
+pub struct Move { pub tool: str, pub code: str, pub old: str, pub new: str, pub approve: str }
+
+/// Moves an example, in a folder of its own.
+pub fn moved(m: Move) -> Moved
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("patterns-")?
+    let got = moved_in(dir.path(), m) catch {
+        std.sys.IoError { path, kind } => Moved { status: "stopped: $path: ${kind.message()}", files: [] }
+        Wrong { why } => Moved { status: "stopped: $why", files: [] }
+    }
+    dir.close()?
+    got
+}
+
+priv fn moved_in(dir: str, m: Move) -> Moved
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Wrong } {
+    let Move { tool, code, old, new, approve } = m.clone()
+    write(dir, code)?
+    std.sys.write_text("$dir/.gitignore", ".blood/\n")?
+    if code.contains("source: .Blood") {
+        let locked = std.sys.Process.run_status(with_blood(dir, old, "blood", ["pkg", "lock"]))?
+        if !ran(locked) { fail Wrong { why: "`blood pkg lock` failed on $old: ${locked.stderr.trim()}" } }
+    }
+    let steps: Vec<Vec<str>> = [["init", "-q", "."], ["add", "-A"], ["commit", "-q", "-m", "Start"]]
+    for args in steps {
+        let done = std.sys.Process.run_status(git(dir, args))?
+        if !ran(done) { fail Wrong { why: "git ${args[0]} failed: ${done.stderr.trim()}" } }
+    }
+    let command: Vec<str> = ["upgrade", "--from", old.clone(), "--to", new.clone(), "--no-test", "--json"]
+    if !approve.is_empty() {
+        let status = status_of(std.sys.Process.run_status(with_blood(dir, new, tool, command))?)
+        let changed = std.sys.Process.run_status(git(dir, ["status", "--porcelain"]))?.stdout
+        if status != "needs_approval" || !changed.is_empty() { return Moved { status: "$status without approval", files: [], changed } }
+        command.push("--approve")
+        command.push(approve.clone())
+    }
+    let status = status_of(std.sys.Process.run_status(with_blood(dir, new, tool, command))?)
+    let names = [name.clone() for (name, _) in files(code)?]
+    for added in std.sys.Process.run_status(git(dir, ["ls-files", "--others", "--exclude-standard", "--", "*.blood"]))?.stdout.split("\n") {
+        if !added.is_empty() && !names.contains(added) { names.push(added.clone()) }
+    }
+    let found: Vec<(str, str)> = []
+    for name in names { found.push((name.clone(), std.sys.Fs.read_text("$dir/$name") catch { std.Malformed => "(not UTF-8)", _ => ? })) }
+    Moved { status, files: found }
+}
+
+priv fn status_of(run: std.sys.Output) -> str {
+    let answer: Answer = std.json.decode(run.stdout) catch { std.json.Bad => return "unreadable answer: ${run.stdout}${run.stderr}" }
+    answer.status
+}
+
+/// Whether two lists of files hold the same names with the same texts, in any order.
+pub fn same_files(a: Vec<(str, str)>, b: Vec<(str, str)>) -> bool {
+    if a.len() != b.len() { return false }
+    for (name, text) in a {
+        if !b.any({ f => f.0 == name && f.1 == text }) { return false }
+    }
+    true
+}

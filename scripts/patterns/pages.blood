@@ -1,0 +1,267 @@
+/// Reads PATTERNS.md: its examples, the files each one stands for, and what each must do.
+namespace bloodbump.patterns
+
+/// Why the check could not go on, because a page or an example is written wrong.
+pub struct Wrong { pub why: str }
+
+/// One example: the line of PATTERNS.md that opens it, the words on that line, and its code.
+///
+/// The words are as written, plus `newest`, the newest version they name. When that is older than
+/// the version this repository pins, the pinned version is added, and must go as the newest does.
+pub struct Example { pub line: u64, pub words: Map<str, str>, pub code: str }
+
+/// One way to try an example: on one version, or moved by Bloodbump from its oldest version to another.
+@derive(Copy, Eq)
+pub enum Way { On, Upgraded }
+
+/// A thing to try, and the example it is about.
+pub struct Job { pub example: u64, pub way: Way, pub version: str }
+
+/// What a whole page asks for.
+pub struct Plan { pub examples: Vec<Example>, pub jobs: Vec<Job>, pub pinned: str }
+
+/// The line near the top of PATTERNS.md that names the Blood version every example was checked on.
+const CHECKED_BEFORE: str = "**Every example was checked on Blood "
+const CHECKED_AFTER: str = ".**"
+
+/// Whether `text` is a version like 0.0.28.
+pub fn is_version(text: str) -> bool {
+    let parts = text.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts { if p.is_empty() || !digits(p) { return false } }
+    true
+}
+
+priv fn digits(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+/// A number that sorts versions in their order.
+pub fn rank(version: str) -> u64 {
+    let parts = version.split(".")
+    let at: u64 = 0
+    for p in parts { at = at * 1000000 + (std.num.parse_u64(p) ?? 0) }
+    at
+}
+
+/// The versions among `words`, oldest first.
+pub fn versions(words: Map<str, str>) -> Vec<str> {
+    let found = [k.clone() for k in words.keys_view() if is_version(k)]
+    found.sort_by_key({ v => rank(v) })
+    found
+}
+
+/// Every example in `text`: a line such as "```blood 0.0.26=pass", its code, and the line "```" that ends it.
+pub fn examples(text: str) -> Vec<Example> fails { Wrong } {
+    let lines = text.split("\n")
+    let found: Vec<Example> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let opening = lines[i].clone()
+        i += 1
+        if !opening.starts_with("```blood ") { continue }
+        let line = i
+        let words = Map.new<str, str>()
+        let spec = opening[9..].clone()
+        for w in spec.split(" ") {
+            if w.is_empty() { continue }
+            let pair = std.text.split_once(w, "=") catch { std.NotFound => fail Wrong { why: "PATTERNS.md:$line: `$w` has no `=`" } }
+            words.insert(pair.before.clone(), pair.after.clone())
+        }
+        let code = ""
+        let closed = false
+        while i < lines.len() {
+            let l = lines[i].clone()
+            i += 1
+            if l == "```" { closed = true; break }
+            code.push(l)
+            code.push("\n")
+        }
+        if !closed { fail Wrong { why: "PATTERNS.md:$line: the example has no closing line" } }
+        found.push(Example { line, words, code })
+    }
+    found
+}
+
+/// The files an example stands for, with their text. Lines such as `// file: lib/package.blood` start
+/// one each. Without them it is one file, `example.blood`, beside a `package.blood` named after its
+/// namespace that lists the packages its `// package.blood:` lines name.
+pub fn files(code: str) -> Vec<(str, str)> fails { Wrong } {
+    let lines = code.split("\n")
+    let split: Vec<(str, str)> = []
+    let (current, text) = ("", "")
+    for l in lines {
+        if l.starts_with("// file: ") && is_word(l[9..].clone()) {
+            if !current.is_empty() { split.push((current, "${without_newlines(text)}\n")) }
+            else if !text.trim().is_empty() { fail Wrong { why: "code before the first `// file:`" } }
+            current = l[9..].clone()
+            text = ""
+            continue
+        }
+        text.push(l)
+        text.push("\n")
+    }
+    if !current.is_empty() {
+        split.push((current, "${without_newlines(text)}\n"))
+        return split
+    }
+    let name = ""
+    let deps = ""
+    for l in lines {
+        if name.is_empty() && l.starts_with("namespace ") { name = first_word(l[10..].clone()) }
+        if l.starts_with("// package.blood: ") && l.len() > 18 { deps.push("    ${l[18..]}\n") }
+    }
+    if name.is_empty() { fail Wrong { why: "an example without `// file:` lines has no `namespace` line" } }
+    [("package.blood", "Package {\n    name: \"$name\"\n    version: \"0.1.0\"\n$deps}\n"), ("example.blood", code.clone())]
+}
+
+/// Whether `text` is one word: not empty, and without spaces.
+priv fn is_word(text: str) -> bool {
+    !text.is_empty() && first_word(text) == text
+}
+
+priv fn first_word(text: str) -> str {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == ' ' || c == '\t' || c == '\r' { return text[..i].clone() }
+    }
+    text.clone()
+}
+
+/// `text` without the line breaks at its start and end.
+priv fn without_newlines(text: str) -> str {
+    let (start, end): (u64, u64) = (0, text.len())
+    while start < end && text.byte(start) == '\n' { start += 1 }
+    while end > start && text.byte(end - 1) == '\n' { end -= 1 }
+    text[start..end].clone()
+}
+
+/// What `before=NAME` must turn into on `version`: the example marked `after=NAME-VERSION` with the newest
+/// such version that is not newer than `version`, else the one marked `after=NAME`.
+pub fn expected(after: Map<str, str>, name: str, version: str) -> Vec<(str, str)> fails { Wrong } {
+    let best = ""
+    for k in after.keys_view() {
+        if !k.starts_with("$name-") { continue }
+        let v = k[name.len() + 1..].clone()
+        if !dotted(v) || rank(v) > rank(version) { continue }
+        if best.is_empty() || rank(v) > rank(best[name.len() + 1..].clone()) { best = k.clone() }
+    }
+    let key = if best.is_empty() { name.clone() } else { best }
+    let code = after.lookup(key) ?? fail Wrong { why: "no example is marked `after=$key`" }
+    files(code)?
+}
+
+/// Whether `text` is digits and dots, as the end of `after=NAME-VERSION`.
+priv fn dotted(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != '.' && (c < '0' || c > '9') { return false }
+    }
+    true
+}
+
+/// The version that `package.blood` pins.
+pub fn pinned(manifest: str) -> str fails { Wrong } {
+    for l in manifest.split("\n") {
+        if !l.starts_with("    toolchain: \"") { continue }
+        let rest = l[16..].clone()
+        let v = rest.split("\"")[0].clone()
+        if dotted(v) { return v }
+    }
+    fail Wrong { why: "package.blood pins no toolchain" }
+}
+
+/// Everything a page asks for: each example on each version it names, and each `before` moved to the
+/// newest version it names and to the pinned one.
+pub fn plan(text: str, pinned: str) -> Plan fails { Wrong } {
+    let found: Vec<Example> = []
+    let jobs: Vec<Job> = []
+    for e in move examples(text)? {
+        let n = found.len()
+        let words = e.words.clone()
+        let named = versions(words)
+        if named.is_empty() { fail Wrong { why: "PATTERNS.md:${e.line} names no version" } }
+        let newest = named[named.len() - 1].clone()
+        let said = words.lookup(newest) ?? ""
+        words.insert("newest", newest.clone())
+        if rank(newest) < rank(pinned) { words.insert(pinned.clone(), said) }
+        let all = versions(words)
+        let upgrades = words.contains("before")
+        found.push(Example { line: e.line, words, code: e.code.clone() })
+        for v in all { jobs.push(Job { example: n, way: .On, version: v.clone() }) }
+        if upgrades {
+            jobs.push(Job { example: n, way: .Upgraded, version: newest.clone() })
+            let last = all[all.len() - 1].clone()
+            if last != newest { jobs.push(Job { example: n, way: .Upgraded, version: last }) }
+        }
+    }
+    Plan { examples: found, jobs, pinned: pinned.clone() }
+}
+
+/// The examples marked `after=NAME`, by name. A later one with the same name wins.
+pub fn afters(examples: Vec<Example>) -> Map<str, str> {
+    let found = Map.new<str, str>()
+    for e in examples {
+        if e.words.lookup("after") is .Some(name) { found.insert(name, e.code.clone()) }
+    }
+    found
+}
+
+/// The headings of a page: lines that start with `## `.
+pub fn headings(text: str) -> Vec<str> {
+    [l[3..].clone() for l in text.split("\n") if l.starts_with("## ") && l.len() > 3]
+}
+
+/// The entries that advice names, as in `see(["Read a private field"])`.
+pub fn advised(code: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for l in code.split("\n") {
+        let at: u64 = 0
+        loop {
+            let open = l.find_from("see([", at) catch { std.NotFound => break }
+            let close = l.find_from("])", open + 6) catch { std.NotFound => break }
+            found.append_move(quoted(l[open + 5..close].clone()))
+            at = close + 2
+        }
+    }
+    found
+}
+
+/// The texts between double quotes, as `"([^"]+)"` finds them.
+priv fn quoted(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let open = text.find_from("\"", at) catch { std.NotFound => break }
+        let close = text.find_from("\"", open + 1) catch { std.NotFound => break }
+        if close == open + 1 { at = open + 1; continue }
+        found.push(text[open + 1..close].clone())
+        at = close + 1
+    }
+    found
+}
+
+/// The versions that lines such as `**Every example was checked on Blood 0.0.28.**` name.
+pub fn checked_on(text: str) -> Vec<str> {
+    [checked_version(l) for l in text.split("\n") if !checked_version(l).is_empty()]
+}
+
+priv fn checked_version(line: str) -> str {
+    if !line.starts_with(CHECKED_BEFORE) || !line.ends_with(CHECKED_AFTER) || line.len() < CHECKED_BEFORE.len() + CHECKED_AFTER.len() { return "" }
+    let v = line[CHECKED_BEFORE.len()..line.len() - CHECKED_AFTER.len()].clone()
+    if is_version(v) { v } else { "" }
+}
+
+/// `text` with its one line that names the checked version naming `version` instead.
+pub fn with_checked(text: str, version: str) -> str fails { Wrong } {
+    if checked_on(text).len() != 1 { fail Wrong { why: "PATTERNS.md needs exactly one line that says which Blood the examples were checked on" } }
+    let lines = text.split("\n")
+    let out: Vec<str> = []
+    for l in lines { out.push(if checked_version(l).is_empty() { l.clone() } else { "$CHECKED_BEFORE$version$CHECKED_AFTER" }) }
+    std.text.join(out, "\n")
+}

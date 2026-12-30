@@ -13,7 +13,7 @@ In a new checkout, run `blood pkg fetch` once to download packages.
 After every edit, run all of these. They must pass with no lint findings:
 
 ```sh
-blood check && blood test && blood lint && blood build bloodbump.main -o ./bloodbump && scripts/check-patterns.py
+blood check && blood test && blood lint && blood build bloodbump.main -o ./bloodbump && scripts/check-patterns.sh
 ```
 
 The website is a package of its own. After editing `site/`, run this and look at `site/dist`:
@@ -50,7 +50,8 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
 | `PATTERNS.md` | The best fix for each kind of problem. Also served as `/patterns.md` |
-| `scripts/check-patterns.py` | Runs every example in `PATTERNS.md`, also on the Blood version pinned here, and checks that the tool writes the same fixes. `--write` updates the line that names that version |
+| `scripts/check-patterns.sh` | Runs every example in `PATTERNS.md`, also on the Blood version pinned here, and checks that the tool writes the same fixes. `--write` updates the line that names that version, and `--width` sets how many tries run at once (4) |
+| `scripts/patterns/` | `bloodbump.patterns`: the program that `check-patterns.sh` builds and runs |
 | `site/release.blood` | What each release broke, as shown on the site. Keep it the same as `reports/` |
 | `site/upgraded.blood` | Example upgrades of named projects. Every figure and line of code comes from a real run |
 | `site/pages.blood`, `site/home.blood`, `site/layout.blood` | The pages of bloodbump.com, and `/llms.txt` |

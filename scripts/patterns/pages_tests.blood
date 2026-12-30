@@ -1,0 +1,114 @@
+namespace bloodbump.patterns
+
+const PAGE: str = "# Patterns\n\n**Every example was checked on Blood 0.0.26.**\n\n## Read a private field\n\n```blood 0.0.25=pass 0.0.26=view_escapes before=loop\nnamespace demo\n// package.blood: deps: [Dep { name: \"sql\", source: .Blood }]\n\npub fn f() {}\n```\n\nText.\n\n```blood 0.0.26=pass after=loop\n// file: package.blood\nPackage { name: \"demo\" }\n// file: lib/demo.blood\n\nnamespace demo\n\n```\n\n```blood 0.0.27=pass after=loop-0.0.27\nnamespace demo\n```\n"
+
+test "an example is the code between its opening line and the line ```" {
+    let found = examples(PAGE)?
+    assert found.len() == 3
+    assert found[0].line == 7
+    assert found[0].words.lookup("0.0.26") == .Some("view_escapes")
+    assert found[0].words.lookup("before") == .Some("loop")
+    assert found[0].code == "namespace demo\n// package.blood: deps: [Dep { name: \"sql\", source: .Blood }]\n\npub fn f() {}\n"
+    assert found[2].line == 25
+    assert found[2].code == "namespace demo\n"
+}
+
+test "an opening line needs its closing line, and each word an equals sign" {
+    let open = try examples("```blood 0.0.26=pass\nnamespace demo\n")
+    assert open.is_err()
+    let bare = try examples("```blood 0.0.26\nnamespace demo\n```\n")
+    assert bare.is_err()
+    // Other code blocks are not examples.
+    assert examples("```sh\nblood check\n```\n")?.is_empty()
+    assert examples("```blood\nnamespace demo\n```\n")?.is_empty()
+}
+
+test "an example without file lines is one file beside a package.blood named after its namespace" {
+    let one = files("namespace demo.inner thing\n// package.blood: deps: []\npub fn f() {}\n")?
+    assert one.len() == 2
+    assert one[0].0 == "package.blood"
+    assert one[0].1 == "Package {\n    name: \"demo.inner\"\n    version: \"0.1.0\"\n    deps: []\n}\n"
+    assert one[1].0 == "example.blood"
+    assert one[1].1 == "namespace demo.inner thing\n// package.blood: deps: []\npub fn f() {}\n"
+    assert (try files("pub fn f() {}\n")).is_err()
+}
+
+test "file lines split an example, and each file loses the blank lines at its ends" {
+    let split = files("\n// file: package.blood\nPackage { name: \"demo\" }\n// file: lib/demo.blood\n\nnamespace demo\n\n")?
+    assert split.len() == 2
+    assert split[0].0 == "package.blood"
+    assert split[0].1 == "Package { name: \"demo\" }\n"
+    assert split[1].0 == "lib/demo.blood"
+    assert split[1].1 == "namespace demo\n"
+    // A name with a space is not a file line.
+    assert files("// file: a b\nnamespace demo\n")?[1].0 == "example.blood"
+    assert (try files("namespace demo\n// file: lib/demo.blood\nnamespace demo\n")).is_err()
+}
+
+test "an upgrade must write the newest after that is not newer than its version" {
+    let after = afters(examples(PAGE)?)
+    assert expected(after, "loop", "0.0.26")?[1].0 == "lib/demo.blood"
+    assert expected(after, "loop", "0.0.27")?[1].1 == "namespace demo\n"
+    assert expected(after, "loop", "0.0.28")?[1].1 == "namespace demo\n"
+    assert (try expected(after, "other", "0.0.28")).is_err()
+}
+
+test "versions sort by their numbers" {
+    assert rank("0.0.9") < rank("0.0.10")
+    assert rank("0.1.0") > rank("0.0.99")
+    for v in ["0.0.28", "1.2.3"] { assert is_version(v) }
+    for v in ["", "0.0", "0.0.28.1", "0.0.x", "0..1", "newest"] { assert !is_version(v) }
+}
+
+test "each example runs on every version it names and on the pinned one, and each before is moved to both" {
+    let p = plan(PAGE, "0.0.28")?
+    let ways = ["${j.example} ${if j.way == .On { "on" } else { "up" }} ${j.version}" for j in p.jobs]
+    assert ways == ["0 on 0.0.25", "0 on 0.0.26", "0 on 0.0.28", "0 up 0.0.26", "0 up 0.0.28", "1 on 0.0.26", "1 on 0.0.28", "2 on 0.0.27", "2 on 0.0.28"]
+    // On the pinned version it must go as on the newest it names.
+    assert p.examples[0].words.lookup("0.0.28") == .Some("view_escapes")
+    assert p.examples[0].words.lookup("newest") == .Some("0.0.26")
+    // On the pinned version itself it is moved once.
+    let q = plan(PAGE, "0.0.26")?
+    assert q.jobs.len() == 5
+    assert (try plan("```blood before=loop\nnamespace demo\n```\n", "0.0.28")).is_err()
+}
+
+test "the pinned version comes from the toolchain line of package.blood" {
+    assert pinned("Package {\n    name: \"x\"\n    toolchain: \"0.0.28\"\n}\n")? == "0.0.28"
+    assert (try pinned("Package {\n  toolchain: \"0.0.28\"\n}\n")).is_err()
+}
+
+test "advice names entries by heading" {
+    assert headings(PAGE) == ["Read a private field"]
+    let code = "    see([\"Read a private field\", \"Copy text\"])\n    see([])\nlet x = see([\"\", \"One\"]) + see([\"Two\"])\n"
+    // As the pattern `"([^"]+)"` reads it, an empty text makes the next one start at its closing quote.
+    assert advised(code) == ["Read a private field", "Copy text", ", ", "Two"]
+}
+
+test "the checked line names one version, and writing it changes only that line" {
+    assert checked_on(PAGE) == ["0.0.26"]
+    let written = with_checked(PAGE, "0.0.28")?
+    assert checked_on(written) == ["0.0.28"]
+    assert written.len() == PAGE.len()
+    assert (try with_checked("no line\n", "0.0.28")).is_err()
+    assert checked_on("**Every example was checked on Blood 0.0.x.**\n").is_empty()
+}
+
+test "a refusal is named by the compiler's codes, sorted and each once" {
+    let said: Vec<str> = ["[E] rejected view_escapes: a\n  more\n[access] rejected view_escapes: b", "[check] rejected type_mismatch: c", "[x] rejected : d", "x [E] rejected other: e", "[E] unsupported ownership: f"]
+    assert refused_codes(said) == ["type_mismatch", "unsupported_ownership", "view_escapes"]
+    assert refused_codes(["no code here"]).is_empty()
+}
+
+test "a refused lock says why" {
+    assert lock_refusal("pkg: official package `gone` not found") == "package-gone"
+    assert lock_refusal("authority approval required for bsqlite") == "needs-approval"
+    assert lock_refusal("pkg: ./package.blood: 4:5: has no field `x`") == "manifest-refused"
+    assert lock_refusal("pkg: package.blood: 4: no column").starts_with("lock failed: ")
+}
+
+test "two lists of files are the same in any order" {
+    assert same_files([("a", "1"), ("b", "2")], [("b", "2"), ("a", "1")])
+    assert !same_files([("a", "1")], [("a", "2")])
+    assert !same_files([("a", "1")], [("a", "1"), ("b", "2")])
+}

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Upgrades this repository with the tool built from it, runs every check on the new version, and opens a
-# pull request with the results. Does nothing when Blood has no newer release. Needs blood, git, curl,
-# python3 and gh (signed in) on PATH, and a clean checkout.
+# pull request with the results. Does nothing when Blood has no newer release. Needs blood, git, curl
+# and gh (signed in) on PATH, and a clean checkout.
 #
 # Usage: scripts/stay-current.sh [--rehearse COMMIT]
 #
@@ -73,7 +73,7 @@ check "Tests" blood test
 check "Lint" blood lint
 check "Build" blood build bloodbump.main -o ./bloodbump
 # Only a rehearsal can start from before this script was written.
-if [ -f scripts/check-patterns.py ]; then check "Examples in PATTERNS.md" scripts/check-patterns.py --write; fi
+if [ -f scripts/check-patterns.sh ]; then check "Examples in PATTERNS.md" scripts/check-patterns.sh --write; fi
 check "Website packages" in_site blood pkg fetch
 check "Website code" in_site blood check
 check "Website tests" in_site blood test

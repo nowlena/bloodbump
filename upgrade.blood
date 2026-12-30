@@ -1005,7 +1005,7 @@ pub fn problems(complaints: Vec<Complaint>) -> Vec<Problem> {
     found
 }
 
-/// Where to read the entries of PATTERNS.md that show a fix as code. `scripts/check-patterns.py` checks that they exist.
+/// Where to read the entries of PATTERNS.md that show a fix as code. `scripts/check-patterns.sh` checks that they exist.
 priv fn see(entries: Vec<str>) -> str {
     " For the code before and after, read ${std.text.join(["\"$e\"" for e in entries], " or ")} in https://bloodbump.com/patterns.md."
 }
