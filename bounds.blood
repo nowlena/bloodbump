@@ -119,9 +119,9 @@ priv fn Undo.write(mut u: Undo, dir: str, file: str, text: str) needs { std.sys.
 ///
 /// It refuses `mut` on such a value, and keeping one past the call. The bound copies nothing.
 /// Callers then need the bound too, so each change is followed until the compiler has nothing new to say.
-/// If that never happens, every file is put back.
-priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: str, copies: Vec<str>, mut repairs: Vec<Repair>) -> Vec<Complaint>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+/// If that never happens, or not before `until`, every file is put back. `cut` says that time ran out.
+priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: str, copies: Vec<str>, until: u64, mut repairs: Vec<Repair>, mut cut: bool) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Refusal } {
     let left = start
     let at: u64 = 0
     let tries: u64 = 0
@@ -140,11 +140,12 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: 
                 if asked is .Some(only) && only != name { continue }
                 let line = text.split("\n")[s.line - 1].clone()
                 let .Some(edited) = s.with_storable(line, name) else { continue }
+                if std.sys.Clock.now() >= until { cut = true; return left }
                 tries += 1
                 std.sys.Stdio.eprintln("trying std.Storable on $name in ${target.file}:${s.line}")
                 let undo = Undo { files: [] }
                 undo.write(dir, target.file, with_line(text, s.line, edited))?
-                let now = spread(dir, version, target, left, copies, mut undo) catch {
+                let now = spread(dir, version, target, left, copies, until, mut undo) catch {
                     e => { restore(dir, undo.files)?; fail e }
                 }
                 if now is .Some(after) {
@@ -155,6 +156,8 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: 
                 }
                 else { restore(dir, undo.files)? }
                 settle(dir)?
+                // An attempt that time cut short was not tried in full.
+                if !solved && std.sys.Clock.now() >= until { cut = true; return left }
             }
         }
         if solved { at = 0 }
@@ -163,8 +166,8 @@ priv fn require_owned(dir: str, version: str, move start: Vec<Complaint>, code: 
 }
 
 /// Follows a new bound through its callers. Answers with what is left, or none when it doesn't work out.
-priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, copies: Vec<str>, mut undo: Undo) -> Option<Vec<Complaint>>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
+priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, copies: Vec<str>, until: u64, mut undo: Undo) -> Option<Vec<Complaint>>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Refusal } {
     for _step in 0..BOUND_STEPS {
         let now = check(dir, version)?
         let moved = false
@@ -187,7 +190,11 @@ priv fn spread(dir: str, version: str, target: Fault, before: Vec<Complaint>, co
             }
             else { return .None }
         }
-        if moved { std.sys.Stdio.eprintln("following it to the code that calls this"); continue }
+        if moved {
+            if std.sys.Clock.now() >= until { return .None }
+            std.sys.Stdio.eprintln("following it to the code that calls this")
+            continue
+        }
         let same = now.any({ c => c.fault == target })
         // The same refusal elsewhere was hidden until now, and gets its own turn.
         let fresh = now.any({ c => c.fault.code != target.code && !before.any({ b => b.fault == c.fault }) })

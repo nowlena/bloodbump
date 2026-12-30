@@ -43,3 +43,22 @@ test "characters of several bytes are never cut in half" {
     }
     assert clone_candidates(line, 0).any({ t => t.contains("p.mesh.clone()") })
 }
+
+test "a budget is spent when any part of it is used up" {
+    provide { std.sys.Clock.Test } {
+        let b = Budget { checks: 1, tries: 1, until: 2 * MINUTE }
+        assert !b.is_spent()
+        assert (Budget { checks: 0, ..b }).is_spent() && (Budget { tries: 0, ..b }).is_spent()
+        std.sys.Clock.Test.advance(std.time.seconds(119))
+        assert !b.is_spent()
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert b.is_spent()
+    }
+}
+
+test "another run is asked for only when this one got somewhere and left edits untried" {
+    assert can_go_on(1, 0, true, false) && can_go_on(1, 0, false, true) && can_go_on(0, 1, false, true)
+    // It would spend its time on the same edits again.
+    assert !can_go_on(0, 0, true, true) && !can_go_on(0, 1, true, false)
+    assert !can_go_on(3, 3, false, false)
+}
