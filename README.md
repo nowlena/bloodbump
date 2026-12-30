@@ -20,7 +20,9 @@ Add `--json` to either command for one JSON object on stdout. Progress goes to s
 ### Instructions for agents
 
 1. Commit or stash your changes. The upgrade edits files in place, and Git is the way back.
-2. Run `bloodbump upgrade --json` in the project's top folder.
+2. Run `bloodbump upgrade --json` in the project's top folder. Most projects take a few minutes. A very large one
+   can take ten, plus the time its tests need, so wait for it. If it is stopped anyway, run it again: it first undoes
+   any edit that it was still trying.
 3. Read `status`, and do what `next` says. If `update` isn't empty, a newer Bloodbump is out and may fix more.
    Tell the person, and run the command it gives only if they agree.
 4. If `status` is `needs_edits`, fix every entry in `problems` using its `advice`, then run the same
