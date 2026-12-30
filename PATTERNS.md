@@ -3,7 +3,7 @@
 What to write when a new Blood version refuses your code, or changes what it does. Each entry gives the
 best fix first and says when to use another.
 
-**Every example was checked on Blood 0.0.26.**
+**Every example was checked on Blood 0.0.28.**
 
 Only proven fixes are here. `scripts/check-patterns.py` runs every example on the versions named above it,
 and on the version that Bloodbump itself uses.
@@ -30,6 +30,8 @@ longer has a package it lists, `manifest-refused` when it can't read `package.bl
 | `unbound_name` for `http.FetchRequest`, `http.Pool` and the like | [Send a request with the new HTTP client](#send-a-request-with-the-new-http-client) |
 | `Grant needs a field 'source'` | [Say where a granted package comes from](#say-where-a-granted-package-comes-from) |
 | `authority approval required`, or `own caps ceiling` | [Approve a permission that a package now needs](#approve-a-permission-that-a-package-now-needs) |
+| `missing_provider` or `service_wiring` for `tls.Tls` | [Say which TLS to use](#say-which-tls-to-use) |
+| `missing_provider` for `std.sys.Random`, or `service_wiring` at `sql.sqlite.Open` | [Open a database with SQLite](#open-a-database-with-sqlite) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
@@ -376,6 +378,28 @@ pub fn put_all<T: Dot + std.Storable>(mut d: [T], rows: u64, whole: bool) {
 }
 ```
 
+Since 0.0.28, Blood asks for the bound only where the value's type is passed on, here in `put_all`. Bloodbump then
+leaves `put` as it was:
+
+```blood 0.0.28=pass after=generic-helper-0.0.28
+namespace dots
+
+pub trait Dot {
+    fn of(x: i32) -> Self
+    fn put_eight(mut d: [Self], at: u64, x: i32)
+}
+
+fn put<T: Dot>(mut d: [T], at: u64, x: i32) { d[at] = T.of(x) }
+
+fn put_row<T: Dot>(mut d: [T], at: u64, x: i32) { T.put_eight(mut d, at, x) }
+
+pub fn put_all<T: Dot + std.Storable>(mut d: [T], rows: u64, whole: bool) {
+    for i in 0..rows {
+        if whole { put_row(mut d, i * 8, 1) } else { put(mut d, i, 1) }
+    }
+}
+```
+
 ## Keep a generic value
 
 A value whose type is a parameter might be borrowed, so 0.0.26 refuses to keep one that a closure made.
@@ -584,7 +608,7 @@ One of Blood's own packages also needs `source: .Blood`, and `blood pkg lock` af
 
 Some new names are in a package of their own. 0.0.26 moved sending over HTTP from `otel` to `otel.http`.
 
-```blood 0.0.25=pass 0.0.26=unbound_name
+```blood 0.0.25=pass 0.0.26=unbound_name 0.0.28=manifest-refused
 // file: package.blood
 Package {
     name: "sender"
@@ -606,9 +630,10 @@ pub fn retry(status: u16) -> bool { otel.is_otlp_retryable_status(status) }
 ```
 
 **Best:** list the new package, and drop the old one if nothing else uses it. `blood pkg lock` prints the `Dep` and
-each `Grant` to add. They give permissions, so read them before you approve them.
+each `Grant` to add. They give permissions, so read them before you approve them. Versions before 0.0.27 take the same
+lines without `source` in a `Grant`.
 
-```blood 0.0.26=pass
+```blood 0.0.26=manifest-refused 0.0.28=pass
 // file: package.blood
 Package {
     name: "sender"
@@ -617,12 +642,12 @@ Package {
         Dep { name: "otel.http", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     ]
     grants: [
-        Grant { via: ["otel.http", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["otel.http", "log"], caps: [.Clock, .Env, .Fs, .Stdio] }
-        Grant { via: ["otel.http", "otel"], caps: [.Clock, .Env, .Random] }
-        Grant { via: ["otel.http", "schedule"], caps: [.Clock] }
-        Grant { via: ["otel.http", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["otel.http", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["otel.http", "http"], source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["otel.http", "log"], source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Grant { via: ["otel.http", "otel"], source: .Blood, caps: [.Clock, .Env, .Random] }
+        Grant { via: ["otel.http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["otel.http", "http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["otel.http", "http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }
 // file: sender.blood
@@ -638,7 +663,7 @@ to approve, and changes the names once they are in.
 
 0.0.24 removed `http.Pool` and the `http.Fetch...` types.
 
-```blood 0.0.23=pass 0.0.26=unbound_name
+```blood 0.0.23=pass 0.0.26=unbound_name 0.0.28=manifest-refused
 // file: package.blood
 Package {
     name: "news"
@@ -670,9 +695,10 @@ pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
 
 **Best:** use `http.ClientRequest`, and send it with `http.execute_with_redirects`. `http.ClientFetch` reads the
 system's certificates by itself, so `tls` is no longer needed for that. This compiles on 0.0.23 too, so you can
-make the change before you upgrade.
+make the change before you upgrade. Since 0.0.27, each `Grant` also needs its [`source`](#say-where-a-granted-package-comes-from),
+and the code must [say which TLS to use](#say-which-tls-to-use).
 
-```blood 0.0.23=pass 0.0.26=pass
+```blood 0.0.23=pass 0.0.26=pass 0.0.28=manifest-refused
 // file: package.blood
 Package {
     name: "news"
@@ -708,6 +734,173 @@ pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
 - **Time limits:** `timeout_ms` is `total_ms` now. Set the other three too. Otherwise their defaults of 10 to 30
   seconds can end a long request early.
 - **`allow_http` and `allow_private_ips`:** these moved to `http.ClientFetchConfig`, which holds for every request.
+
+## Say which TLS to use
+
+Since 0.0.27, `http.tls.Live`, `http.ClientFetch`, `sql.pg.Open` and others that make secure connections need the service
+`tls.Tls`. Before, they brought Blood's own TLS with them.
+
+```blood 0.0.28=missing_provider
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+/// The page at `url`, or none when it can't be read.
+pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host } {
+    let reply = try {
+        let headers = http.ClientHeaders.new()
+        headers.set("Accept", "text/html")?
+        let timeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 5_000, total_ms: 5_000, idle_ms: 5_000 }
+        let request = http.ClientRequest { method: .Get, url: url.clone(), headers, timeout }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5 })? }
+    } catch { _ => return .None }
+    if reply.status == 200 { .Some(reply.body) } else { .None }
+}
+```
+
+**Best, in a library or a helper:** add `tls.Tls` to `needs`, here and in every caller that Blood then names. That leaves
+the choice to the program. List `tls` in `deps` too. A package in `deps` can't have a `Grant`, so take that one out.
+
+```blood 0.0.28=pass
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+/// The page at `url`, or none when it can't be read.
+pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host, tls.Tls } {
+    let reply = try {
+        let headers = http.ClientHeaders.new()
+        headers.set("Accept", "text/html")?
+        let timeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 5_000, total_ms: 5_000, idle_ms: 5_000 }
+        let request = http.ClientRequest { method: .Get, url: url.clone(), headers, timeout }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5 })? }
+    } catch { _ => return .None }
+    if reply.status == 200 { .Some(reply.body) } else { .None }
+}
+```
+
+**At `main` or in a test, choose one.** `tls.Unaudited` is Blood's own TLS, as before 0.0.27, and Blood says not to use it in
+production. `tls.Disabled` refuses every secure connection, which suits tests and programs that make none. The
+package `tls.awslc` uses AWS-LC, and needs permission to run native code.
+
+```blood 0.0.28=pass
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+/// The page at `url`, or none when it can't be read.
+pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host, tls.Tls } {
+    let reply = try {
+        let headers = http.ClientHeaders.new()
+        headers.set("Accept", "text/html")?
+        let timeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 5_000, total_ms: 5_000, idle_ms: 5_000 }
+        let request = http.ClientRequest { method: .Get, url: url.clone(), headers, timeout }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5 })? }
+    } catch { _ => return .None }
+    if reply.status == 200 { .Some(reply.body) } else { .None }
+}
+
+pub fn main() {
+    provide { std.sys.Host, tls.Unaudited } { let _ = page("https://example.com") }
+}
+```
+
+## Open a database with SQLite
+
+Since 0.0.27, the layers of `sql.sqlite` also need `std.sys.Random`, for `random()` in SQL. For `sql.sqlite.Open`, Blood's message
+asks for `sql.Db` and `sql.sqlite.Sqlite` instead. Those aren't what is missing.
+
+```blood 0.0.28=missing_provider,service_wiring
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+    grants: [Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
+}
+// file: notes.blood
+namespace notes
+
+priv fn fill() needs { sql.Db } fails { sql.Error } { let _ = sql.exec("create table note (text text)", [])? }
+
+pub fn make(path: str) needs { std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, .{}) } { fill()? }
+}
+
+test "a table is made" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } { fill()? }
+}
+```
+
+**Best:** add `std.sys.Random` to the `needs` of the function that opens the database, and of its callers. In a test, provide
+`std.sys.Random.Fixed`, which gives the same numbers each time. A `main` that provides `std.sys.Host` has it already.
+
+```blood 0.0.28=pass
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+    grants: [Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
+}
+// file: notes.blood
+namespace notes
+
+priv fn fill() needs { sql.Db } fails { sql.Error } { let _ = sql.exec("create table note (text text)", [])? }
+
+pub fn make(path: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, .{}) } { fill()? }
+}
+
+test "a table is made" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } { fill()? }
+}
+```
 
 ## Call a method that has a new name
 

@@ -31,7 +31,7 @@ priv fn check_history() needs { sql.Db } fails { sql.Error } {
 }
 
 test "history groups one cause across projects and leaves out what was already broken" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } { check_history()? }
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } { check_history()? }
 }
 
 test "history behaves the same in a file" {

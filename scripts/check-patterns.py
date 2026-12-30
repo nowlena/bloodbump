@@ -13,6 +13,9 @@ Bloodbump is given to fix it, after a run without it has stopped and changed not
 Anything else is the compiler's code for the refusal. With `before=NAME`, Bloodbump must turn the example
 into the one marked `after=NAME`. A line such as `// file: lib/package.blood` starts another file.
 
+A later Blood can need less. `after=NAME-VERSION` marks what Bloodbump writes when it moves the example to that version or
+a newer one. Each `before` is moved to the newest version it names, and to the pinned one.
+
 Every example also runs on the Blood version that package.blood pins, where it must go as it did on the
 newest version it names. So moving this repository to a new Blood shows which examples that Blood changes:
 correct the entry, and add the new version to the line that opens the example.
@@ -104,6 +107,12 @@ def upgraded(code, old, new, approve):
         return json.loads(out)["status"], {n: pathlib.Path(folder, n).read_text() for n in [*files(code), *added.split()]}
 
 
+def expected(after, name, version):
+    """The example that `before=name` must turn into on `version`."""
+    later = [k for k in after if re.fullmatch(re.escape(name) + r"-[\d.]+", k) and order(k[len(name) + 1 :]) <= order(version)]
+    return files(after[max(later, key=lambda k: order(k[len(name) + 1 :]))] if later else after[name])
+
+
 def main():
     page = ROOT / "PATTERNS.md"
     text = page.read_text()
@@ -114,6 +123,7 @@ def main():
         named = [v for v in words if VERSION.match(v)]
         assert named, f"line {line} names no version"
         newest = max(named, key=order)
+        words["newest"] = newest
         if order(newest) < order(pinned): words[pinned] = words[newest]
     for version in {v for _, w, _ in found for v in w if VERSION.match(v)}:
         if not pathlib.Path.home().joinpath(".blood/toolchains", f"v{version}").exists():
@@ -130,8 +140,9 @@ def main():
             for v in versions:
                 jobs.append((line, f"on {v}", words[v], pool.submit(outcome, code, v)))
             if "before" in words:
-                want = ("passes", files(after[words["before"]]))
-                jobs.append((line, "upgraded by Bloodbump", want, pool.submit(upgraded, code, versions[0], versions[-1], words.get("approve"))))
+                for to in sorted({words["newest"], versions[-1]}, key=order):
+                    want = ("passes", expected(after, words["before"], to))
+                    jobs.append((line, f"upgraded by Bloodbump to {to}", want, pool.submit(upgraded, code, versions[0], to, words.get("approve"))))
     for line, what, want, job in jobs:
         got = job.result()
         if got != want:
