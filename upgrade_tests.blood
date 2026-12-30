@@ -118,6 +118,9 @@ test "advice follows the message when one code covers unrelated problems" {
     assert advice(fault("service_wiring", "`a.b` needs `std.sys.Net` (`.Net`), which its external package was not granted: add `.Net`")).contains("permission")
     assert !advice(fault("service_wiring", "this call needs `std.os.Libc`")).contains("permission")
     assert advice(fault("undeclared_dep", "m")).contains("source: .Blood")
+    assert advice(fault("missing_provider", "layer `http.tls.Live` needs `tls.Tls`, which nothing provides here")).contains("ask the person")
+    assert advice(fault("service_wiring", "this call needs `tls.Tls`, which the enclosing definition does not hold")).contains("tls.Disabled")
+    assert advice(fault("service_wiring", "cannot provide layer `sql.sqlite.Open` in a non-entry function without holding its service")).contains("std.sys.Random")
     assert advice(fault("service_wiring", "`std.sys.Host` is the whole machine, and only a program root grants it: `a.main` becomes one")).contains("new package")
     assert advice(fault("cannot_mutate_immutable_borrow", "m")).contains("std.Storable")
 }

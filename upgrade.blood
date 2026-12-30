@@ -1036,6 +1036,13 @@ pub fn advice(f: Fault) -> str {
     if sealed_field(f) is .Some(field) {
         return "Since 0.0.22, only the package that marks a field `priv` can read it. Call one of its public functions instead, after reading what it does: one with the same name can still give another value. `blood map --sig` lists them for a package, as in `blood map --sig 'ui.doc.*'`. If the package is yours, add a function there that returns `$field`, or remove `priv` from the field.${see(["Read a private field"])}"
     }
+    // These come first: a `main` that lacks one of them is still a program.
+    if (code == "missing_provider" || code == "service_wiring") && message.contains("needs `tls.Tls`") {
+        return "Since 0.0.27, code that makes secure connections needs `tls.Tls`. In a library or a helper, add it to `needs`, and list `tls` in `deps`. At `main` or in a test, provide one: `tls.Unaudited` is Blood's own TLS, as before, and not for production. `tls.Disabled` refuses every secure connection. Which one a program uses is a decision about security, so an agent should ask the person.${see(["Say which TLS to use"])}"
+    }
+    if (code == "missing_provider" && message.contains("needs `std.sys.Random`")) || (code == "service_wiring" && message.contains("layer `sql.sqlite.")) {
+        return "Since 0.0.27, the layers of `sql.sqlite` also need `std.sys.Random`. Add it to the `needs` of the function that opens the database, and of its callers. In a test, provide `std.sys.Random.Fixed`.${see(["Open a database with SQLite"])}"
+    }
     if is_lost_program(f) {
         return "Since 0.0.26, a package that another package depends on can be a program only when the package.blood at the project's top names it in `entry`. If there is no such file, add one with `name: \"root\"` and `entry: \"${program_of(f)}\"`. It can name one package. For any other, move its `main` into a new package: add a folder with its own `package.blood` that sets `entry` and lists the old package in `deps`, add it to `members` in workspace.blood, and make what `main` calls `pub`. If the old package has `caps` or `ffi` only for `main`, move those too.${see(["A library that is also a program"])}"
     }
