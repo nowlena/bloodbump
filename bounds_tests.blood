@@ -31,3 +31,23 @@ test "the follow-up messages say what to change" {
     assert unclear_call(call) == .Some(("T.fill(", "Quick.fill<T>("))
     assert lacks_storable(call).is_none() && unclear_call(bound).is_none()
 }
+
+test "type parameters can span lines, and a bound keeps how they are written" {
+    let text = "namespace a\n\npub fn read<\n    T: Quick,\n    U,\n>(n: u64) -> T {\n    T.fill(mut x, n)\n}\n"
+    let .Some(s) = Signature.at(text, 3) else { assert false; return }
+    assert s.params == ["T: Quick", "U"]
+    assert s.line == 3 && s.last == 6
+    assert s.block(text) == "pub fn read<\n    T: Quick,\n    U,\n>(n: u64) -> T {"
+    let .Some(edited) = s.with_storable(s.block(text), "T") else { assert false; return }
+    assert s.put(text, edited) == "namespace a\n\npub fn read<\n    T: Quick + std.Storable,\n    U,\n>(n: u64) -> T {\n    T.fill(mut x, n)\n}\n"
+    assert s.with_storable(s.block(text), "U") is .Some(bare) && bare.contains("    U: std.Storable,\n>")
+    let around = signatures_around(text, 7)
+    assert around.len() == 1 && around[0].params == ["T: Quick", "U"]
+}
+
+test "the list must start on the line that names the function" {
+    assert Signature.at("fn read\n<T>(n: u64) -> T {\n}", 1).is_none()
+    assert Signature.at("fn read<T>(n: u64) -> T {", 2).is_none()
+    let .Some(one) = Signature.at("x\nfn f<T>(v: T) {", 2) else { assert false; return }
+    assert one.line == 2 && one.last == 2 && one.with_storable("fn f<T>(v: T) {", "T") == .Some("fn f<T: std.Storable>(v: T) {")
+}

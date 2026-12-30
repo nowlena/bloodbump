@@ -50,10 +50,11 @@ pub fn writers_called(files: Vec<(str, str)>, file: str, line: u64) -> Vec<Write
 priv fn takers_in(files: Vec<(str, str)>) -> Vec<Taker> {
     let found: Vec<Taker> = []
     for (file, text) in files {
-        let lines = only_code(text).split("\n")
+        let code = only_code(text)
+        let lines = code.split("\n")
         for i in 0..lines.len() {
             if !starts_function(lines[i]) { continue }
-            let .Some(signature) = Signature.parse(lines[i], i + 1) else { continue }
+            let .Some(signature) = Signature.at(code, i + 1) else { continue }
             let end = i + 1
             while end < lines.len() && !(starts_function(lines[end]) || starts_other(lines[end])) { end += 1 }
             let body = std.text.join([l.clone() for l in lines[i..end]], "\n")

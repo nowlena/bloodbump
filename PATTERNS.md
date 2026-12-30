@@ -411,6 +411,42 @@ pub fn read<T: Quick + std.Storable>(n: u64) -> T {
 }
 ```
 
+When the type parameters span lines, Bloodbump keeps them that way:
+
+```blood 0.0.25=pass 0.0.26=cannot_mutate_immutable_borrow before=generic-lines
+namespace readers
+
+pub trait Quick {
+    fn blank() -> Self
+    fn fill(mut x: Self, n: u64)
+}
+
+pub fn read<
+    T: Quick,
+>(n: u64) -> T {
+    let x = T.blank()
+    T.fill(mut x, n)
+    x
+}
+```
+
+```blood 0.0.25=pass 0.0.26=pass after=generic-lines
+namespace readers
+
+pub trait Quick {
+    fn blank() -> Self
+    fn fill(mut x: Self, n: u64)
+}
+
+pub fn read<
+    T: Quick + std.Storable,
+>(n: u64) -> T {
+    let x = Quick.blank<T>()
+    Quick.fill<T>(mut x, n)
+    x
+}
+```
+
 ## Change a generic value in a helper
 
 0.0.26 can refuse a call even when the function around it requires `std.Storable`. Here it refuses `put_all` at a call,
