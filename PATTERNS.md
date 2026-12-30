@@ -1016,6 +1016,69 @@ pub fn main() {
 }
 ```
 
+## Say which cryptography to use
+
+Since 0.0.27, `jwt`, `pg`, `sql.pg` and others need the service `crypto.Crypto` to sign and hash. Before, they brought
+Blood's own code with them.
+
+```blood 0.0.26=pass 0.0.28=service_wiring before=crypto
+// file: package.blood
+Package {
+    name: "session"
+    version: "0.1.0"
+    deps: [Dep { name: "jwt", source: .Blood }]
+}
+// file: session.blood
+namespace session
+
+/// `payload` signed with `secret`, or none when `secret` can't be a key.
+priv fn signed(secret: str, payload: str) -> Option<str> {
+    try {
+        let key = jwt.SigningKey.hs256(std.bytes.of_str(secret).view_of())?
+        .Some(jwt.sign_raw_payload(jwt.Header.new(.HS256), std.bytes.of_str(payload).view_of(), key)?)
+    } catch { _ => .None }
+}
+
+pub fn start(user: str) -> Option<str> { signed("a secret that is long enough for it", "{\"sub\":\"$user\"}") }
+
+test "a session is signed" {
+    assert start("ann") is .Some(token) && token.split(".").len() == 3
+}
+```
+
+**In a library or a helper:** add `crypto.Crypto` to `needs`, there and in its callers, and list `crypto`. In a test, provide
+`crypto.Unaudited`, the code they used before. Bloodbump does this for you, up to each `main`.
+
+```blood 0.0.28=pass after=crypto
+// file: package.blood
+Package {
+    name: "session"
+    version: "0.1.0"
+    deps: [Dep { name: "crypto", source: .Blood }, Dep { name: "jwt", source: .Blood }]
+}
+// file: session.blood
+namespace session
+
+/// `payload` signed with `secret`, or none when `secret` can't be a key.
+priv fn signed(secret: str, payload: str) -> Option<str> needs { crypto.Crypto } {
+    try {
+        let key = jwt.SigningKey.hs256(std.bytes.of_str(secret).view_of())?
+        .Some(jwt.sign_raw_payload(jwt.Header.new(.HS256), std.bytes.of_str(payload).view_of(), key)?)
+    } catch { _ => .None }
+}
+
+pub fn start(user: str) -> Option<str> needs { crypto.Crypto } { signed("a secret that is long enough for it", "{\"sub\":\"$user\"}") }
+
+test "a session is signed" {
+    provide { crypto.Unaudited } {
+        assert start("ann") is .Some(token) && token.split(".").len() == 3
+    }
+}
+```
+
+**At `main`, choose one.** Blood says not to use `crypto.Unaudited` in production. The package `crypto.awslc` uses AWS-LC, and
+needs permission to run native code.
+
 ## Open a database with SQLite
 
 Since 0.0.27, the layers of `sql.sqlite` also need `std.sys.Random`, for `random()` in SQL. For `sql.sqlite.Open`, Blood's message

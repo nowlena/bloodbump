@@ -21,7 +21,7 @@ test "a test provides the service in the block that lacks it" {
     assert with_layer("test \"a\" {\n    provide { std.sys.Host } { b() }\n", 1, "tls.Unaudited") == .Some("test \"a\" {\n    provide { tls.Unaudited, std.sys.Host } { b() }\n")
     assert with_layer("provide {\n    A, B\n} {", 1, "tls.Unaudited") == .Some("provide {\n    tls.Unaudited, A, B\n} {")
     assert with_layer("provide { tls.Unaudited, A } {", 1, "tls.Unaudited") is .None
-    assert with_layer("test \"a\" {\n    b()\n", 1, "tls.Unaudited") is .None
+    assert with_layer("fn a() {\n    b()\n}\n", 1, "tls.Unaudited") is .None
 }
 
 test "the holder of a line is its function, or the layer around it" {
@@ -68,4 +68,15 @@ test "a package that only tests listed moves to where all code can use it" {
     assert without_test_dep("Package {\n    test_deps: [$dep, Dep { name: \"csv\" }]\n}", "tls") == .Some((dep.clone(), "Package {\n    test_deps: [Dep { name: \"csv\" }]\n}"))
     assert without_test_dep("Package {\n    test_deps: [\n        $dep,\n        Dep { name: \"csv\" },\n    ]\n}", "tls") == .Some((dep.clone(), "Package {\n    test_deps: [\n        Dep { name: \"csv\" },\n    ]\n}"))
     assert without_test_dep("Package {\n    deps: []\n}", "tls") is .None
+}
+
+test "a test without a provide gets one around its body, and the next test keeps its own" {
+    let next = "\n\ntest \"b\" {\n    provide { A } { d() }\n}\n"
+    let first = "test \"a\" {\n    b()\n\n    if c {\n        d()\n    }\n}"
+    let after = "test \"a\" {\n    provide { L } {\n        b()\n\n        if c {\n            d()\n        }\n    }\n}"
+    assert with_layer("$first$next", 1, "L") == .Some("$after$next")
+    assert with_layer("test \"a\" { b() }$next", 1, "L") == .Some("test \"a\" { provide { L } { b() } }$next")
+    assert with_layer("test \"a\" {\n    b(\"\"\"\n    text\n    \"\"\")\n}$next", 1, "L") is .None
+    let lines = edited_lines("a.blood", ("$first$next", "$after$next"), "service")
+    assert lines == [Repair { file: "a.blood", line: 2, kind: "service", before: "", after: "provide { L } {" }]
 }

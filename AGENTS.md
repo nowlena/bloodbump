@@ -32,7 +32,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `approve.blood` | Permissions that packages need on the new version. Finds the lines that give them, and leaves them only when `--approve` names them |
 | `bounds.blood` | Adds the bound `std.Storable` to generic code, and to its callers |
 | `writers.blood` | Finds the function that stores a generic value, when a refused line only calls it |
-| `supply.blood` | Hands a service that a library now needs, such as `tls.Tls`, up through `needs`, and provides it in tests. Never chooses the TLS of a `main` |
+| `supply.blood` | Hands a service that a library now needs, such as `tls.Tls`, up through `needs`, and provides it in tests. Never chooses the TLS or cryptography of a `main` |
 | `replaced.blood` | Types and methods that a release replaced with ones that do the same, compared by hand |
 | `walked.blood` | Paths and depth limits of the package `walk`, which changed type in 0.0.26 |
 | `sealed.blood` | Reads another package's private field through its function |

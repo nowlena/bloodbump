@@ -1050,6 +1050,9 @@ pub fn advice(f: Fault) -> str {
         return "Since 0.0.22, only the package that marks a field `priv` can read it. Call one of its public functions instead, after reading what it does: one with the same name can still give another value. `blood map --sig` lists them for a package, as in `blood map --sig 'ui.doc.*'`. If the package is yours, add a function there that returns `$field`, or remove `priv` from the field.${see(["Read a private field"])}"
     }
     // These come first: a `main` that lacks one of them is still a program.
+    if (code == "missing_provider" || code == "service_wiring") && message.contains("needs `crypto.Crypto`") {
+        return "Since 0.0.27, `jwt`, `pg` and others need the service `crypto.Crypto` to sign and hash. In a library or a helper, add it to `needs`, and list `crypto` in `deps`. At `main` or in a test, provide one: `crypto.Unaudited` is Blood's own code, and not for production. The package `crypto.awslc` runs native code, which needs permission. Which one a program uses is a decision about security, so an agent should ask the person.${see(["Say which cryptography to use"])}"
+    }
     if (code == "missing_provider" || code == "service_wiring") && message.contains("needs `tls.Tls`") {
         return "Since 0.0.27, code that makes secure connections needs `tls.Tls`. In a library or a helper, add it to `needs`, and list `tls` in `deps`. At `main` or in a test, provide one: `tls.Unaudited` is Blood's own TLS, as before, and not for production. `tls.Disabled` refuses every secure connection. Which one a program uses is a decision about security, so an agent should ask the person.${see(["Say which TLS to use"])}"
     }

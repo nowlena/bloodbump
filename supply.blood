@@ -22,6 +22,7 @@ priv fn supplies() -> Vec<Supply> {
         // The same TLS as before 0.0.27, which Blood offers for tests. In a program it is a decision about security.
         Supply { service: "tls.Tls", package: "tls", in_tests: "tls.Unaudited", in_main: "" },
         Supply { service: "std.sys.Random", package: "", in_tests: "std.sys.Random.Fixed", in_main: "std.sys.Random.Live" },
+        Supply { service: "crypto.Crypto", package: "crypto", in_tests: "crypto.Unaudited", in_main: "" },
     ]
 }
 
@@ -118,7 +119,9 @@ priv fn with_item(text: str, code: str, range: (u64, u64), item: str) -> Option<
 /// `text` with `layer` first in the `provide` at line `number` or the next one below it.
 pub fn with_layer(text: str, number: u64, layer: str) -> Option<str> {
     let code = only_code(text)
-    let open = std.text.find_from(code, "provide {", start_of(text, number)) catch { std.NotFound => return .None }
+    let start = start_of(text, number)
+    let end = end_of(code, start)
+    let open = std.text.find_from(code[..end].clone(), "provide {", start) catch { std.NotFound => return wrapped(text, (start, end), layer) }
     let at = open + "provide {".len()
     let close = std.text.find_from(code, "}", at) catch { std.NotFound => return .None }
     if code[at..close].contains(layer) { return .None }
@@ -130,6 +133,47 @@ pub fn with_layer(text: str, number: u64, layer: str) -> Option<str> {
 }
 
 /// Where line `number` starts.
+/// The test at `range` with its whole body in a `provide`. None for other code, and when a text spans lines, which more indent would change.
+priv fn wrapped(text: str, range: (u64, u64), layer: str) -> Option<str> {
+    let block = text[range.0..range.1].clone()
+    let code = only_code(block)
+    if !code.starts_with("test ") || !code.ends_with("}") || code.split("\n").any({ l => l.split("\"").len() % 2 == 0 }) { return .None }
+    let open = std.text.find_from(code, "{", 0) catch { std.NotFound => return .None }
+    let body = block[open + 1..block.len() - 1].clone()
+    let inside = if body.contains("\n") {
+        let deeper = [if l.trim().is_empty() { l.clone() } else { "    $l" } for l in body.trim_end().split("\n")]
+        "\n    provide { $layer } {${std.text.join(deeper, "\n")}\n    }\n"
+    } else { " provide { $layer } {$body} " }
+    .Some("${text[..range.0]}${block[..open + 1]}$inside}${text[range.1..]}")
+}
+
+/// Where the code that starts at `start` ends: with its line when that closes all it opens, otherwise at the next `}` at the edge.
+priv fn end_of(code: str, start: u64) -> u64 {
+    let line = std.text.find_from(code, "\n", start) catch { std.NotFound => return code.len() }
+    let first = code[start..line].clone()
+    let (opens, closes) = (first.split("{").len(), first.split("}").len())
+    if opens > 1 && opens == closes { return line }
+    let edge = std.text.find_from(code, "\n}", line) catch { std.NotFound => return code.len() }
+    edge + 2
+}
+
+/// The lines of `file` that differ, for an edit that changes lines, adds some and indents others. Indents alone are left out.
+pub fn edited_lines(file: str, texts: (str, str), kind: str) -> Vec<Repair> {
+    let (old, new) = (texts.0.split("\n"), texts.1.split("\n"))
+    let found: Vec<Repair> = []
+    let i: u64 = 0
+    for j in 0..new.len() {
+        let after = new[j].trim()
+        let before = if i < old.len() { old[i].trim() } else { "" }
+        if i < old.len() && before == after { i += 1; continue }
+        let is_added = i >= old.len() || (j + 1 < new.len() && new[j + 1].trim() == before)
+        if !is_added { i += 1 }
+        if is_added && after == "}" { continue }
+        found.push(Repair { file: file.clone(), line: j + 1, kind: kind.clone(), before: if is_added { "" } else { before }, after })
+    }
+    found
+}
+
 priv fn start_of(text: str, number: u64) -> u64 {
     let at: u64 = 0
     let line: u64 = 1
@@ -217,7 +261,8 @@ pub fn without_test_dep(manifest: str, package: str) -> Option<(str, str)> {
 /// `files` with `package` listed for everyone in `lost`, with no more than the project gives it already.
 priv fn with_package(dir: str, files: Vec<(str, str)>, lost: Vec<Complaint>, package: str, mut repairs: Vec<Repair>) -> Option<Vec<(str, str)>>
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    let .Some(given) = given_to(files, package) else { return .None }
+    // Without any, Blood refuses the entry when it locks, if the package needs a permission after all.
+    let given = given_to(files, package) ?? ""
     let dep = "Dep { name: \"$package\", source: .Blood${if given.is_empty() { "" } else { ", $given" }} }"
     let out = files.clone()
     for (m, file) in lacking(lost, package) {
@@ -274,7 +319,7 @@ priv fn supply(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<s
         for (file, text) in project_files(dir)? {
             if is_manifest(file) || base_name(file) == "package.lock" { continue }
             let .Some(f) = first.find({ f => f.0 == file }) else { continue }
-            let lines = changed_lines(file, (f.1.clone(), text.clone()), "service")
+            let lines = edited_lines(file, (f.1.clone(), text.clone()), "service")
             edited += lines.len()
             repairs.append_move(lines)
         }
