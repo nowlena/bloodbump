@@ -297,12 +297,13 @@ priv fn supply_one(dir: str, version: str, before: Vec<Complaint>, first: Vec<(s
     let left = [c.clone() for c in before]
     let files = first.clone()
     for _ in 0..SUPPLY_STEPS {
-        if std.sys.Clock.now() >= until { cut = true; break }
         // The code names the service now, so each package that does has to list where it is.
         let lost = [c.clone() for c in left if is_unlisted(c.fault, s.package) && !before.any({ b => b.fault == c.fault })]
         if lost.is_empty() {
             let edited = supply_step(files, left, s, copies)
             if edited == files { break }
+            // Asked only here. Another run is worth it only when there is something to edit, and a package always gets listed.
+            if std.sys.Clock.now() >= until { cut = true; break }
             files = edited
             try_texts(dir, changes_since(dir, first, files))?
         }
