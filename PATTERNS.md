@@ -9,7 +9,7 @@ Only proven fixes are here. `scripts/check-patterns.py` runs every example on th
 and on the version that Bloodbump itself uses.
 Where an entry says that Bloodbump does it for you, the script also checks that Bloodbump writes that same
 code. The line that opens each example records the result: `pass`, `test-fails`, `package-gone` when Blood no
-longer has a package it lists, or the compiler's code.
+longer has a package it lists, `manifest-refused` when it can't read `package.blood`, or the compiler's code.
 
 | The compiler says | Go to |
 |---|---|
@@ -27,6 +27,7 @@ longer has a package it lists, or the compiler's code.
 | `unbound_name` for `std.bytes.Writer` or `arrow.Int64Builder` and the like | [Build bytes with `Vec<u8>`](#build-bytes-with-vecu8) |
 | `type_mismatch` with `walk` | [List files with `walk`](#list-files-with-walk) |
 | `unbound_name` for `http.FetchRequest`, `http.Pool` and the like | [Send a request with the new HTTP client](#send-a-request-with-the-new-http-client) |
+| `Grant needs a field 'source'` | [Say where a granted package comes from](#say-where-a-granted-package-comes-from) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
@@ -882,6 +883,43 @@ namespace files
 // package.blood: deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }]
 
 pub fn limit(mut opts: walk.Options, only_top: bool) { opts.max_depth = if only_top { .Some(1) } else { .None } }
+```
+
+## Say where a granted package comes from
+
+Since 0.0.27, every `Grant` in `package.blood` and `workspace.blood` names the source of the package it is for. That is
+the last one in `via`. Blood stops before it reads any code, so nothing else is reported until this is done.
+
+```blood 0.0.26=pass 0.0.28=manifest-refused before=grant-source
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
+}
+// file: notes.blood
+namespace notes
+
+pub fn count(all: Vec<str>) -> u64 { all.len() }
+```
+
+**Best:** add the `source` that `package.lock` has for that package. For one of Blood's own, write `source: .Blood`. For
+another, write `source: .Git { url: "..." }`, with its `path` if the lock file gives one. Older versions refuse the
+field, so add it when you move. Bloodbump does this for you.
+
+```blood 0.0.26=manifest-refused 0.0.28=pass after=grant-source
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    grants: [Grant { via: ["tui", "terminal"], source: .Blood, caps: [.Env], allow_ffi: true }]
+}
+// file: notes.blood
+namespace notes
+
+pub fn count(all: Vec<str>) -> u64 { all.len() }
 ```
 
 ## A package that Blood deleted

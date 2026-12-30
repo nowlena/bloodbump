@@ -168,7 +168,7 @@ covers what all of them changed.
    packages they need, and never runs the project's script.
 6. Runs `blood pkg update` and `blood rewrite` for the new version. This also updates the packages in
    `package.lock`. A package that the new version no longer has is taken out of `package.blood`, with its
-   grants. A project that doesn't pin `toolchain` in its manifest is not given a pin.
+   grants. Every other grant gets the `source` that Blood needs since 0.0.27, as `package.lock` has it. A project that doesn't pin `toolchain` in its manifest is not given a pin.
 7. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
    replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
    and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the

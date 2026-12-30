@@ -378,13 +378,15 @@ priv fn as_it_is_now(p: Pin, before: Vec<(str, str)>, now: Vec<(str, str)>) -> P
 
 /// Moves the packages, and takes out any that the new version no longer has.
 priv fn update_packages(dir: str, to: str, mut repairs: Vec<Repair>)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Refusal } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Refusal } {
     let gone: Vec<str> = []
+    if !is_newer(GRANTS_NAME_SOURCE, to) { name_grant_sources(dir, mut repairs)? }
     loop {
         let why = try { run_step(blood(dir, to, ["pkg", "update"]), "blood pkg update")?; return } catch {
             Refusal { why, .. } => why
             std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
         }
+        if why.contains("Grant needs a field 'source'") { fail Refusal { why: "$why In that file, each `Grant` must say where the last package in its `via` comes from: `source: .Blood` for one of Blood's own, or `source: .Git { url: \"...\" }`. Bloodbump adds it when package.lock lists the package, and one of these is not there. Run `blood pkg lock` on the version the project uses now, or remove the grant if nothing needs it." } }
         let .Some(name) = deleted_package(why) else { fail Refusal { why } }
         if gone.contains(name) { fail Refusal { why: "Blood $to no longer has the package `$name`, and it could not be taken out of the project. Remove it from package.blood by hand, and what uses it." } }
         gone.push(name.clone())
@@ -396,6 +398,18 @@ priv fn update_packages(dir: str, to: str, mut repairs: Vec<Repair>)
             std.sys.write_text(std.path.join(dir, file), after)?
             for e in entries { repairs.push(Repair { file: file.clone(), line: line_of(text, e), kind: "dependency", before: e.clone(), after: "" }) }
         }
+    }
+}
+
+/// Says in every grant where its package comes from, which `blood pkg update` needs since 0.0.27.
+priv fn name_grant_sources(dir: str, mut repairs: Vec<Repair>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let lock = locked_packages(dir)?
+    for (file, text) in project_files(dir)? {
+        if !is_manifest(file) { continue }
+        let (after, changed) = with_grant_sources(text, lock)
+        if changed.is_empty() { continue }
+        std.sys.write_text(std.path.join(dir, file), after)?
+        for (was, now) in changed { repairs.push(Repair { file: file.clone(), line: line_of(after, now), kind: "dependency", before: was.clone(), after: now.clone() }) }
     }
 }
 

@@ -337,6 +337,50 @@ pub fn tightened(manifest: str, output: str) -> (str, Vec<(str, str)>) {
     (text, changed)
 }
 
+/// The Blood that wants every grant to say where its package comes from. Older ones refuse that field.
+const GRANTS_NAME_SOURCE: str = "0.0.27"
+
+const BLOOD_REPOSITORY: str = "https://github.com/anomalyco/blood.git"
+
+/// `manifest` with a `source` in each grant that has none, and each grant with what it became.
+///
+/// `lock` is the project's package.lock, which says where each package came from. A grant for one that it doesn't list
+/// stays as it is, so that Blood asks a person.
+pub fn with_grant_sources(manifest: str, lock: str) -> (str, Vec<(str, str)>) {
+    let text = manifest.clone()
+    let changed: Vec<(str, str)> = []
+    let places = entries_of(manifest, "Grant {")
+    // From the last to the first, so that the places before an edit stay right.
+    for i in 0..places.len() {
+        let (start, end) = places[places.len() - 1 - i]
+        let entry = text[start..end].clone()
+        let code = only_code(entry)
+        if names_whole(code, "source") { continue }
+        let .Some(chain) = between(entry, "via: [", "]") else { continue }
+        let names = [n.trim() for n in chain.split(",") if !n.trim().is_empty()]
+        if names.is_empty() { continue }
+        let .Some(from) = source_in(lock, names[names.len() - 1].replace("\"", "")) else { continue }
+        let after = entry.replace("via: [$chain]", "via: [$chain], source: $from")
+        text = "${text[..start]}$after${text[end..]}"
+        changed.push((entry, after))
+    }
+    (text, changed)
+}
+
+/// Where package.lock says that package `name` comes from, as a manifest writes it.
+priv fn source_in(lock: str, name: str) -> Option<str> {
+    for (start, end) in entries_of(lock, "LockedDep {") {
+        let entry = lock[start..end].clone()
+        if field_of(entry, "name") != name { continue }
+        let url = field_of(entry, "url")
+        if url.is_empty() { return .None }
+        if url == BLOOD_REPOSITORY { return .Some(".Blood") }
+        let path = field_of(entry, "path")
+        return .Some(if path.is_empty() { ".Git { url: \"$url\" }" } else { ".Git { url: \"$url\", path: \"$path\" }" })
+    }
+    .None
+}
+
 /// The permission that a package must have itself before it can give it to another, as `blood pkg lock` says it.
 pub fn wanted_ceiling(output: str) -> Option<(str, str)> {
     for line in output.lines() {

@@ -114,3 +114,16 @@ test "a grant that is only in a comment approves nothing" {
     assert given == "caps: [.Env]"
     assert rest == off
 }
+
+test "a grant gets the source that package.lock names" {
+    let lock = "Lock {\n  deps: [\n    LockedDep {\n      name: \"tls\"\n      url: \"https://github.com/anomalyco/blood.git\"\n      path: \"pkg/tls\"\n    }\n    LockedDep {\n      name: \"mail\"\n      url: \"https://example.com/mail.git\"\n      path: \"lib\"\n    }\n    LockedDep {\n      name: \"solo\"\n      url: \"https://example.com/solo.git\"\n    }\n  ]\n}"
+    let manifest = "Package {\n    // Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n    grants: [\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"post\", \"mail\"], caps: [.Net] },\n        Grant { via: [\"a\", \"solo\"], allow_ffi: true }\n        Grant { via: [\"a\", \"other\"], caps: [.Fs] }\n        Grant { via: [\"b\", \"tls\"], source: .Blood, caps: [.Fs] }\n    ]\n}"
+    let (after, changed) = with_grant_sources(manifest, lock)
+    assert changed.len() == 3
+    assert after.contains("\n        Grant { via: [\"http\", \"tls\"], source: .Blood, caps: [.Fs] }")
+    assert after.contains("Grant { via: [\"post\", \"mail\"], source: .Git { url: \"https://example.com/mail.git\", path: \"lib\" }, caps: [.Net] },")
+    assert after.contains("Grant { via: [\"a\", \"solo\"], source: .Git { url: \"https://example.com/solo.git\" }, allow_ffi: true }")
+    assert after.contains("// Grant { via: [\"http\", \"tls\"], caps: [.Fs] }") && after.contains("Grant { via: [\"a\", \"other\"], caps: [.Fs] }")
+    // Doing it twice changes nothing more.
+    assert with_grant_sources(after, lock).1.is_empty()
+}

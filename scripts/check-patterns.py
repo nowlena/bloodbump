@@ -7,6 +7,7 @@ The line that opens an example says how it goes on each version:
 
 `pass` means that it compiles and its tests pass. `test-fails` means that it compiles and a test fails.
 `package-gone` means that Blood no longer has a package it lists.
+`manifest-refused` means that Blood can't read its package.blood.
 Anything else is the compiler's code for the refusal. With `before=NAME`, Bloodbump must turn the example
 into the one marked `after=NAME`. A line such as `// file: lib/package.blood` starts another file.
 
@@ -69,7 +70,8 @@ def outcome(code, version):
             locked = run(folder, version, "blood", "pkg", "lock")
             if locked.returncode:
                 said = locked.stdout + locked.stderr
-                return "package-gone" if "official package" in said and "not found" in said else "lock failed: " + said[-400:]
+                if "official package" in said and "not found" in said: return "package-gone"
+                return "manifest-refused" if re.search(r"package\.blood: \d+:\d+: ", said) else "lock failed: " + said[-400:]
         answer = json.loads(run(folder, version, "blood", "check", "--json", "--all-errors").stdout)
         if not answer["ok"]:
             codes = re.findall(r"^\[\w+\] rejected (\w+):", "\n".join(answer["diagnostics"]), re.M)
