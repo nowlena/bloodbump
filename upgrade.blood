@@ -19,7 +19,7 @@ pub struct Problem {
 pub struct Repair {
     pub file: str
     pub line: u64
-    /// Why it was made: `rename`, `syntax`, `dependency`, `permission`, `root`, `field`, `bound`, `move`, `clone` or `constant`.
+    /// Why it was made: `rename`, `syntax`, `dependency`, `permission`, `service`, `root`, `field`, `bound`, `move`, `clone` or `constant`.
     pub kind: str
     pub before: str
     pub after: str
@@ -732,6 +732,9 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
     // Blood reads what a program does only after it has found every package.
     left = name_program(dir, version, move left, mut repairs)?
     left = read_fields(dir, version, move left, copies, mut repairs)?
+    let (known, short) = (repairs.len(), false)
+    left = supply(dir, version, move left, copies, std.sys.Clock.now() + SUPPLY_TIME, mut repairs, mut short)?
+    let unfinished = short && repairs.len() > known
     let start_of_guesses = std.sys.Clock.now()
     let sure = repairs.len()
     let cut = false
@@ -794,8 +797,8 @@ priv fn repair(dir: str, version: str, move start: Vec<Complaint>, mut repairs: 
         settle(dir)?
     }
     let more = next_to_copy(left, seen, copies).is_some()
-    if cut || more { std.sys.Stdio.eprintln("stopped at the limit for one run, with edits left to try") }
-    limited = can_go_on(done - sure, repairs.len() - done, cut, more)
+    if cut || more || unfinished { std.sys.Stdio.eprintln("stopped at the limit for one run, with edits left to try") }
+    limited = unfinished || can_go_on(done - sure, repairs.len() - done, cut, more)
     left
 }
 

@@ -1,0 +1,71 @@
+namespace bloodbump
+
+const TLS: str = "this call needs `tls.Tls`, which the enclosing definition does not hold — write `needs { tls.Tls }` on it, or provide it at the root"
+
+priv fn wired(line: u64, message: str) -> Complaint {
+    Complaint { fault: Fault { code: if message.starts_with("layer") { "missing_provider" } else { "service_wiring" }, message: message.clone(), owner: "", file: "a.blood", line }, text: "" }
+}
+
+test "a service goes in the needs of the function, in its own style" {
+    assert with_need("fn a(x: u64) -> bool needs { std.sys.Net } {\n", 1, "tls.Tls") == .Some("fn a(x: u64) -> bool needs { std.sys.Net, tls.Tls } {\n")
+    assert with_need("fn a() {\n", 1, "tls.Tls") == .Some("fn a() needs { tls.Tls } {\n")
+    assert with_need("fn a(f: (() -> u64)) -> u64 fails { E } {\n", 1, "tls.Tls") == .Some("fn a(f: (() -> u64)) -> u64 needs { tls.Tls } fails { E } {\n")
+    assert with_need("x\nfn a()\n    needs {\n        std.sys.Net,\n    }\n{\n", 2, "tls.Tls") == .Some("x\nfn a()\n    needs {\n        std.sys.Net, tls.Tls,\n    }\n{\n")
+    // What a parameter needs is not what the function needs.
+    assert with_need("fn a(f: () -> u64 needs { std.sys.Fs }) {\n", 1, "tls.Tls") == .Some("fn a(f: () -> u64 needs { std.sys.Fs }) needs { tls.Tls } {\n")
+    assert with_need("fn a() needs { tls.Tls } {\n", 1, "tls.Tls") is .None
+    assert with_need("fn a() needs { std.sys.Host } {\n", 1, "std.sys.Random") is .None
+}
+
+test "a test provides the service in the block that lacks it" {
+    assert with_layer("test \"a\" {\n    provide { std.sys.Host } { b() }\n", 1, "tls.Unaudited") == .Some("test \"a\" {\n    provide { tls.Unaudited, std.sys.Host } { b() }\n")
+    assert with_layer("provide {\n    A, B\n} {", 1, "tls.Unaudited") == .Some("provide {\n    tls.Unaudited, A, B\n} {")
+    assert with_layer("provide { tls.Unaudited, A } {", 1, "tls.Unaudited") is .None
+    assert with_layer("test \"a\" {\n    b()\n", 1, "tls.Unaudited") is .None
+}
+
+test "the holder of a line is its function, or the layer around it" {
+    let text = "namespace a\n\npub layer Web: Source {\n    fn read() {\n        page()\n    }\n}\n\nimpl X {\n    fn go() {\n        page()\n    }\n}\n\npub fn main() {\n    page()\n}\n\ntest \"a\" {\n    page()\n}\n\nconst B: u64 = 1\n"
+    assert holder_of(text, 5) == .Some((3, "layer"))
+    assert holder_of(text, 11) == .Some((10, "fn"))
+    assert holder_of(text, 16) == .Some((15, "main"))
+    assert holder_of(text, 20) == .Some((19, "test"))
+    assert holder_of(text, 23) is .None
+}
+
+test "helpers and tests are edited, and a main is left to a person" {
+    let text = "fn a() {\n    get()\n    get()\n}\n\npub fn main() {\n    provide { std.sys.Host } { a() }\n}\n\ntest \"a\" {\n    provide { http.Client.Host } { a() }\n}\n"
+    let files: Vec<(str, str)> = [("a.blood", text.clone())]
+    let left: Vec<Complaint> = [wired(2, TLS), wired(3, TLS), wired(7, TLS), wired(11, "layer `http.Client.Live` needs `tls.Tls`, which nothing provides here")]
+    let out = supply_step(files, left, supplies()[0].clone(), [])
+    assert out[0].1 == text.replace("fn a() {", "fn a() needs { tls.Tls } {").replace("{ http.Client.Host }", "{ tls.Unaudited, http.Client.Host }")
+    // Nothing is left to do for the main alone.
+    assert supply_step(files, [wired(7, TLS)], supplies()[0].clone(), []) == files
+}
+
+test "a database that can't be opened asks for random numbers" {
+    let said = wired(1, "cannot provide layer `sql.sqlite.Open` in a non-entry function without holding its service: declare `needs { sql.Db }`")
+    assert asks_for(said.fault, "std.sys.Random") && !asks_for(said.fault, "tls.Tls")
+    assert !asks_for(wired(1, "cannot provide layer `a.Open` in a non-entry function").fault, "std.sys.Random")
+}
+
+test "random numbers are filled in at a main too" {
+    let files: Vec<(str, str)> = [("a.blood", "pub fn main() needs { std.sys.Fs } {\n    provide { sql.sqlite.Open(\"a\", .{}) } { go() }\n}\n")]
+    let out = supply_step(files, [wired(2, "layer `sql.sqlite.Open` needs `std.sys.Random`, which nothing provides here")], supplies()[1].clone(), [])
+    assert out[0].1.contains("provide { std.sys.Random.Live, sql.sqlite.Open(")
+}
+
+test "a package gets only what the project gives it already" {
+    let files: Vec<(str, str)> = [("a.blood", "Grant { via: [\"tls\"], caps: [.Net] }"), ("workspace.blood", "Workspace {\n    grants: [Grant { via: [\"http\", \"tls\"], source: .Blood, caps: [.Fs] }]\n}\n")]
+    assert given_to(files, "tls") == .Some("caps: [.Fs]")
+    assert given_to(files, "http") is .None
+    assert given_to([("package.blood", "Package {\n    deps: [Dep { name: \"tls\", source: .Blood, caps: [.Fs] }, Dep { name: \"csv\", source: .Blood }]\n}\n")], "tls") == .Some("caps: [.Fs]")
+}
+
+test "a package that only tests listed moves to where all code can use it" {
+    let dep = "Dep { name: \"tls\", source: .Blood, caps: [.Fs] }"
+    assert without_test_dep("Package {\n    deps: []\n    test_deps: [$dep]\n}", "tls") == .Some((dep.clone(), "Package {\n    deps: []\n}"))
+    assert without_test_dep("Package {\n    test_deps: [$dep, Dep { name: \"csv\" }]\n}", "tls") == .Some((dep.clone(), "Package {\n    test_deps: [Dep { name: \"csv\" }]\n}"))
+    assert without_test_dep("Package {\n    test_deps: [\n        $dep,\n        Dep { name: \"csv\" },\n    ]\n}", "tls") == .Some((dep.clone(), "Package {\n    test_deps: [\n        Dep { name: \"csv\" },\n    ]\n}"))
+    assert without_test_dep("Package {\n    deps: []\n}", "tls") is .None
+}

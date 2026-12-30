@@ -117,6 +117,7 @@ the old version, before anything was changed. Only the run that moves the projec
 | `dependency` | Changed `package.blood`: listed a package, took out one that Blood deleted, or took away a permission that Blood no longer lets a package have. `after` is empty when the whole entry is gone |
 | `permission` | Gave a package a permission that you named after `--approve` |
 | `root` | Added a `package.blood` at the top that names a program, so that its package can stay a library too |
+| `service` | Added a service that a library now needs, such as `tls.Tls`: to `needs` in a function and its callers, or to `provide` in a test, or in a `main` when there is only one to choose |
 | `field` | Read a field that is now private through the function of the same name, when all it does is return the field |
 | `bound` | Required `std.Storable` in generic code |
 | `move` | Handed a list over to a loop. Nothing is copied |
@@ -177,7 +178,8 @@ covers what all of them changed.
    packages they need, and never runs the project's script.
 6. Runs `blood pkg update` and `blood rewrite` for the new version. This also updates the packages in
    `package.lock`. A package that the new version no longer has is taken out of `package.blood`, with its
-   grants. Every other grant gets the `source` that Blood needs since 0.0.27, as `package.lock` has it. A project that doesn't pin `toolchain` in its manifest is not given a pin.
+   grants. Every other grant gets the `source` that Blood needs since 0.0.27, as `package.lock` has it.
+   A project that doesn't pin `toolchain` in its manifest is not given a pin.
 7. Runs `blood check` and repairs what it can. It applies the renames in Blood's own release rules, and
    replaces syntax the compiler says was removed. It lists packages in `package.blood` that the code uses
    and doesn't declare, and drops `.to_owned()` from plain numbers, both of which 0.0.26 refuses. Where the
@@ -185,7 +187,10 @@ covers what all of them changed.
    nothing. If the code doesn't own the list, it tries adding `.clone()` at the places the compiler names.
    Where it refuses to read another package's private field, it calls that package's function of the same
    name, if all that function does is return the field. Where it refuses to change or keep a generic value,
-   it adds the bound `std.Storable` there and in every caller that then needs it. Where it refuses a program
+   it adds the bound `std.Storable` there and in every caller that then needs it.
+   Where a library now needs `tls.Tls` or `std.sys.Random`, it adds that to `needs` there and in every caller, and
+   provides it in tests: `tls.Unaudited`, which is the TLS they used before, and `std.sys.Random.Fixed`. A `main` gets
+   `std.sys.Random.Live`, but which TLS it uses is left to you, because that is a decision about security. Where it refuses a program
    because other packages use the same package, it adds a `package.blood` at the top that names the program,
    which gives it back what it had before. The compiler judges each edit, and one that it refuses is undone.
 

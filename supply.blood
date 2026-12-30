@@ -1,0 +1,342 @@
+namespace bloodbump
+
+/// How far a service may be handed up through callers before it is given up.
+const SUPPLY_STEPS: u64 = 24
+
+/// How long that may take in one run. Each step checks the whole project.
+const SUPPLY_TIME: u64 = 4 * MINUTE
+
+/// A service that Blood's libraries used to bring themselves, and that code using them must now have.
+struct Supply {
+    service: str
+    /// The package it is in, or empty for the standard library.
+    package: str
+    /// What gives it in a test.
+    in_tests: str
+    /// What gives it in a `main`, or empty when a person has to choose.
+    in_main: str
+}
+
+priv fn supplies() -> Vec<Supply> {
+    [
+        // The same TLS as before 0.0.27, which Blood offers for tests. In a program it is a decision about security.
+        Supply { service: "tls.Tls", package: "tls", in_tests: "tls.Unaudited", in_main: "" },
+        Supply { service: "std.sys.Random", package: "", in_tests: "std.sys.Random.Fixed", in_main: "std.sys.Random.Live" },
+    ]
+}
+
+/// Whether the compiler refuses `f` because `service` is missing there.
+pub fn asks_for(f: Fault, service: str) -> bool {
+    if f.code == "missing_provider" { return f.message.contains("needs `$service`") }
+    if f.code != "service_wiring" { return false }
+    // For the layers that open a database, Blood names what they give instead of what they lack.
+    f.message.contains("this call needs `$service`") || (service == "std.sys.Random" && f.message.contains("cannot provide layer `sql.sqlite."))
+}
+
+/// What holds line `number`: the line it starts on, and `fn`, `layer`, `test` or `main`.
+///
+/// What a function in a layer needs is written on the layer.
+pub fn holder_of(text: str, number: u64) -> Option<(u64, str)> {
+    let lines = only_code(text).split("\n")
+    let at = std.num.min(number, lines.len())
+    let method: Option<(u64, str)> = .None
+    while at > 0 {
+        let line = lines[at - 1].clone()
+        let body = line.trim_start()
+        let kind = kind_of(body)
+        if kind == "layer" { return .Some((at, kind)) }
+        if line.len() == body.len() && !body.is_empty() {
+            if !kind.is_empty() { return .Some((at, kind)) }
+            if is_word(body.byte(0)) || body.starts_with("@") { return method }
+        }
+        else if kind == "fn" && method.is_none() { method = .Some((at, kind)) }
+        at -= 1
+    }
+    .None
+}
+
+/// What a line starts, or empty.
+priv fn kind_of(body: str) -> str {
+    let rest = body.clone()
+    for word in ["pub ", "priv ", "shareable "] { if rest.starts_with(word) { rest = rest[word.len()..].clone() } }
+    if rest.starts_with("fn main(") { return "main" }
+    if rest.starts_with("test ") || rest.starts_with("bench ") { return "test" }
+    for word in ["fn", "layer"] { if rest.starts_with("$word ") { return word.clone() } }
+    ""
+}
+
+/// `text` with `service` in the `needs` of what starts on line `number`. None when it is there already.
+///
+/// No line is added, so that the compiler's line numbers stay right.
+pub fn with_need(text: str, number: u64, service: str) -> Option<str> {
+    let code = only_code(text)
+    let at = start_of(text, number)
+    let depth: u64 = 0
+    // Where `needs` goes when there is none: before the first other clause.
+    let clause: Option<u64> = .None
+    while at < code.len() {
+        let c = code.byte(at)
+        if c == '(' || c == '[' { depth += 1 }
+        else if (c == ')' || c == ']') && depth > 0 { depth -= 1 }
+        else if depth == 0 && c == '{' {
+            let to = clause ?? at
+            return .Some("${text[..to]}needs { $service } ${text[to..]}")
+        }
+        else if depth == 0 && is_word(c) {
+            let end = at
+            while end < code.len() && (is_word(code.byte(end)) || code.byte(end) == '.') { end += 1 }
+            let word = code[at..end].clone()
+            let open = end
+            while open < code.len() && (code.byte(open) == ' ' || code.byte(open) == '\n') { open += 1 }
+            let has_list = (word == "needs" || word == "fails" || word == "from") && open < code.len() && code.byte(open) == '{'
+            if has_list {
+                let close = std.text.find_from(code, "}", open) catch { std.NotFound => return .None }
+                if word == "needs" { return with_item(text, code, (open + 1, close), service) }
+                if clause.is_none() { clause = .Some(at) }
+                at = close + 1
+                continue
+            }
+            at = end
+            continue
+        }
+        at += 1
+    }
+    .None
+}
+
+/// `text` with `item` last in the list between two places.
+priv fn with_item(text: str, code: str, range: (u64, u64), item: str) -> Option<str> {
+    let list = code[range.0..range.1].clone()
+    let held = [i.trim() for i in list.split(",") if !i.trim().is_empty()]
+    // The whole machine includes every service of the standard library.
+    if held.contains(item) || (item.starts_with("std.sys.") && held.contains("std.sys.Host")) { return .None }
+    let last = range.0 + list.trim_end().len()
+    let more = if held.is_empty() { " $item" } else if list.trim_end().ends_with(",") { " $item," } else { ", $item" }
+    .Some("${text[..last]}$more${text[last..]}")
+}
+
+/// `text` with `layer` first in the `provide` at line `number` or the next one below it.
+pub fn with_layer(text: str, number: u64, layer: str) -> Option<str> {
+    let code = only_code(text)
+    let open = std.text.find_from(code, "provide {", start_of(text, number)) catch { std.NotFound => return .None }
+    let at = open + "provide {".len()
+    let close = std.text.find_from(code, "}", at) catch { std.NotFound => return .None }
+    if code[at..close].contains(layer) { return .None }
+    let to = at
+    while to < close && (code.byte(to) == ' ' || code.byte(to) == '\n') { to += 1 }
+    if to == close { return .None }
+    let gap = if to == at { " " } else { "" }
+    .Some("${text[..to]}$gap$layer, ${text[to..]}")
+}
+
+/// Where line `number` starts.
+priv fn start_of(text: str, number: u64) -> u64 {
+    let at: u64 = 0
+    let line: u64 = 1
+    while at < text.len() && line < number { if text.byte(at) == '\n' { line += 1 }; at += 1 }
+    at
+}
+
+/// `files` with `s` handed one step further.
+priv fn supply_step(files: Vec<(str, str)>, left: Vec<Complaint>, s: Supply, copies: Vec<str>) -> Vec<(str, str)> {
+    let out = files.clone()
+    let done: Vec<(str, u64)> = []
+    for c in left {
+        let f = c.fault.clone()
+        if !asks_for(f, s.service) || !is_inside(f.file) || is_under(f.file, copies) { continue }
+        let .Some(at) = out.find_index({ o => o.0 == f.file }) else { continue }
+        let .Some((line, kind)) = holder_of(out[at].1, f.line) else { continue }
+        // In a test or a `main`, each `provide` that lacks it counts. Otherwise one edit serves the whole function.
+        let is_root = kind == "test" || kind == "main"
+        let place = if is_root && f.code == "missing_provider" { f.line } else { line }
+        if (kind == "main" && s.in_main.is_empty()) || done.any({ d => d.0 == f.file && d.1 == place }) { continue }
+        done.push((f.file.clone(), place))
+        let edited = if kind == "main" { with_layer(out[at].1, place, s.in_main) }
+            else if kind == "test" { with_layer(out[at].1, place, s.in_tests) }
+            else { with_need(out[at].1, line, s.service) }
+        if edited is .Some(text) { out[at].1 = text.clone() }
+    }
+    out
+}
+
+/// What the project already lets `package` do, as the fields of a `Dep`. None when no manifest gives it anything.
+pub fn given_to(files: Vec<(str, str)>, package: str) -> Option<str> {
+    for (file, text) in files {
+        if !is_manifest(file) { continue }
+        for (from, to) in entries_of(text, "Grant {") {
+            let entry = text[from..to].clone()
+            let close = std.text.find_from(entry, "]", 0) catch { std.NotFound => continue }
+            if !entry[..close].clone().trim_end().ends_with("\"$package\"") { continue }
+            let rest = entry[close + 1..entry.len() - 1].clone().trim()
+            return .Some(without_source(if rest.starts_with(",") { rest[1..].clone().trim() } else { rest }))
+        }
+        for (from, to) in entries_of(text, "Dep {") {
+            let entry = text[from..to].clone()
+            if (between(entry, "name: \"", "\"") ?? "") != package { continue }
+            let rest = std.text.split_once(entry[..entry.len() - 1].clone(), "\"$package\"") catch { std.NotFound => continue }
+            let fields = rest.after.trim()
+            return .Some(without_source(if fields.starts_with(",") { fields[1..].clone().trim() } else { fields }))
+        }
+    }
+    .None
+}
+
+/// Whether `message` says that `package` is listed for tests only, and other code uses it.
+priv fn is_for_tests_only(message: str, package: str) -> bool {
+    message.contains(" belongs to package `$package`, which package ") && message.contains(" lists only in `test_deps`")
+}
+
+/// Whether `f` says that a package uses `package` without listing it where it has to.
+priv fn is_unlisted(f: Fault, package: str) -> bool {
+    f.code == "undeclared_dep" && is_inside(f.file) && (is_for_tests_only(f.message, package) || (Missing.parse(f.message) is .Some(m) && m.name == package))
+}
+
+/// Who has to list `package`, each with a file of theirs.
+priv fn lacking(lost: Vec<Complaint>, package: str) -> Vec<(Missing, str)> {
+    let found = Missing.collect(lost)
+    for c in lost {
+        if !is_for_tests_only(c.fault.message, package) { continue }
+        let user = c.fault.message.split("`")[5].clone()
+        if found.any({ f => f.0.user == user }) { continue }
+        found.push((Missing { name: package.clone(), user, external: true, tests: false }, c.fault.file.clone()))
+    }
+    found
+}
+
+/// The entry for `package`, and `manifest` without it. A `test_deps` that this leaves empty goes too.
+pub fn without_test_dep(manifest: str, package: str) -> Option<(str, str)> {
+    for (from, to) in entries_of(manifest, "Dep {") {
+        let entry = manifest[from..to].clone()
+        if (between(entry, "name: \"", "\"") ?? "") != package { continue }
+        let rest = without_entry(manifest, from, to)
+        return .Some((entry, std.text.join([l.clone() for l in rest.split("\n") if l.trim() != "test_deps: []" && l.trim() != "test_deps: [],"], "\n")))
+    }
+    .None
+}
+
+/// `files` with `package` listed for everyone in `lost`, with no more than the project gives it already.
+priv fn with_package(dir: str, files: Vec<(str, str)>, lost: Vec<Complaint>, package: str, mut repairs: Vec<Repair>) -> Option<Vec<(str, str)>>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(given) = given_to(files, package) else { return .None }
+    let dep = "Dep { name: \"$package\", source: .Blood${if given.is_empty() { "" } else { ", $given" }} }"
+    let out = files.clone()
+    for (m, file) in lacking(lost, package) {
+        let .Some(manifest) = manifest_above(dir, file)? else { return .None }
+        let .Some(at) = out.find_index({ o => o.0 == manifest }) else { return .None }
+        let entry = dep.clone()
+        if lost.any({ c => c.fault.file == file && is_for_tests_only(c.fault.message, package) }) && without_test_dep(out[at].1, package) is .Some((listed, rest)) {
+            // Only tests needed it until now. Its entry moves to `deps` as it is, from this run or from before.
+            let known = repairs.len()
+            repairs = [r.clone() for r in repairs if r.file != manifest || r.after != listed]
+            if repairs.len() == known { repairs.push(Repair { file: manifest.clone(), line: line_of(out[at].1, listed), kind: "dependency", before: listed.clone(), after: "" }) }
+            out[at].1 = rest
+            entry = listed
+        }
+        let .Some(after) = with_dep(out[at].1, m.list(), entry) else { return .None }
+        repairs.push(Repair { file: manifest.clone(), line: line_of(after, entry), kind: "dependency", before: "", after: entry })
+        out[at].1 = after
+    }
+    .Some(out)
+}
+
+/// Every file that differs from `first`, and the lock files, which Blood writes itself.
+priv fn changes_since(dir: str, first: Vec<(str, str)>, now: Vec<(str, str)>) -> Vec<Trial> {
+    let all: Vec<Trial> = []
+    for f in first {
+        let path = std.path.join(dir, f.0)
+        if base_name(f.0) == "package.lock" { all.push(Trial { path, before: f.1.clone(), after: "" }); continue }
+        let .Some(n) = now.find({ n => n.0 == f.0 }) else { continue }
+        if n.1 != f.1 { all.push(Trial { path, before: f.1.clone(), after: n.1.clone() }) }
+    }
+    all
+}
+
+/// Hands services that 0.0.27 asks for up through callers, and provides them in tests.
+///
+/// It stops at a `main` where a person has to choose. When an edit makes Blood refuse something new about the service,
+/// every file is put back. What is done by `until` is kept, because each step is right by itself, and the next run goes on.
+priv fn supply(dir: str, version: str, move start: Vec<Complaint>, copies: Vec<str>, until: u64, mut repairs: Vec<Repair>, mut cut: bool) -> Vec<Complaint>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, Refusal } {
+    let left = start
+    for s in supplies() {
+        if !left.any({ c => asks_for(c.fault, s.service) }) { continue }
+        let first = project_files(dir)?
+        let known = repairs.len()
+        let ended = supply_one(dir, version, left, first, s, copies, until, mut repairs, mut cut) catch { e => { put_all_back(dir, first)?; settle(dir)?; fail e } }
+        let .Some(now) = ended else {
+            put_all_back(dir, first)?
+            settle(dir)?
+            repairs.truncate(known)
+            continue
+        }
+        settle(dir)?
+        let edited: u64 = 0
+        for (file, text) in project_files(dir)? {
+            if is_manifest(file) || base_name(file) == "package.lock" { continue }
+            let .Some(f) = first.find({ f => f.0 == file }) else { continue }
+            let lines = changed_lines(file, (f.1.clone(), text.clone()), "service")
+            edited += lines.len()
+            repairs.append_move(lines)
+        }
+        if edited > 0 { std.sys.Stdio.eprintln("handed on ${s.service} in ${counted(edited, "line")}") }
+        left = now.clone()
+    }
+    left
+}
+
+/// Writes only the files that differ, because a project can have thousands.
+priv fn put_all_back(dir: str, first: Vec<(str, str)>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    for (file, text) in project_files(dir)? {
+        if first.find({ f => f.0 == file }) is .Some(f) && f.1 != text { std.sys.write_text(std.path.join(dir, file), f.1)? }
+    }
+}
+
+/// One service, until nothing more can be handed on or time runs out. None when the edits have to go.
+priv fn supply_one(dir: str, version: str, before: Vec<Complaint>, first: Vec<(str, str)>, s: Supply, copies: Vec<str>, until: u64, mut repairs: Vec<Repair>, mut cut: bool) -> Option<Vec<Complaint>>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Refusal } {
+    let left = [c.clone() for c in before]
+    let files = first.clone()
+    for _ in 0..SUPPLY_STEPS {
+        if std.sys.Clock.now() >= until { cut = true; break }
+        // The code names the service now, so each package that does has to list where it is.
+        let lost = [c.clone() for c in left if is_unlisted(c.fault, s.package) && !before.any({ b => b.fault == c.fault })]
+        if lost.is_empty() {
+            let edited = supply_step(files, left, s, copies)
+            if edited == files { break }
+            files = edited
+            try_texts(dir, changes_since(dir, first, files))?
+        }
+        else {
+            let .Some(listed) = with_package(dir, files, lost, s.package, mut repairs)? else { return .None }
+            files = listed
+            if !lock_with(dir, version, first, mut files, s.package, mut repairs)? { return .None }
+        }
+        left = check(dir, version)?
+    }
+    // Everything else that comes up was hidden behind what is solved now.
+    let caused = left.any({ c => !asks_for(c.fault, s.service) && (c.fault.message.contains("`${s.service}`") || c.fault.message.contains("`${s.in_tests}`")) && !before.any({ b => b.fault == c.fault }) })
+    let solved = before.any({ b => asks_for(b.fault, s.service) && !left.any({ c => c.fault == b.fault }) })
+    if caused || !solved { .None } else { .Some(left) }
+}
+
+/// Writes `files` and updates package.lock. Takes the grant for `package` out if Blood says that a `Dep` replaces it.
+priv fn lock_with(dir: str, version: str, first: Vec<(str, str)>, mut files: Vec<(str, str)>, package: str, mut repairs: Vec<Repair>) -> bool
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try_texts(dir, changes_since(dir, first, files))?
+    let answer = std.sys.Process.run_status(blood(dir, version, ["pkg", "lock"]))?
+    if answer.status is .Code(0) { return true }
+    if !"${answer.stdout}${answer.stderr}".contains("stays on its Dep edge, not a grant") { return false }
+    for i in 0..files.len() {
+        if !is_manifest(files[i].0) { continue }
+        for (from, to) in entries_of(files[i].1, "Grant {") {
+            let entry = files[i].1[from..to].clone()
+            if without_grant(files[i].1, package) is .Some((_, rest)) && !rest.contains(entry) {
+                repairs.push(Repair { file: files[i].0.clone(), line: line_of(files[i].1, entry), kind: "dependency", before: entry, after: "" })
+                files[i].1 = rest
+                break
+            }
+        }
+    }
+    try_texts(dir, changes_since(dir, first, files))?
+    std.sys.Process.run_status(blood(dir, version, ["pkg", "lock"]))?.status is .Code(0)
+}

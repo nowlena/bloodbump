@@ -836,6 +836,67 @@ pub fn page(url: str) -> Option<Vec<u8>> needs { std.sys.Host, tls.Tls } {
 }
 ```
 
+Bloodbump does this for you, up to each `main`. In tests it provides `tls.Unaudited`, the TLS they used before:
+
+```blood 0.0.26=pass 0.0.28=manifest-refused before=tls
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+fn page(url: str) -> bool needs { std.sys.Host } {
+    let reply = try {
+        let request = http.ClientRequest { method: .Get, url: url.clone(), headers: http.ClientHeaders.new() }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5 })? }
+    } catch { _ => return false }
+    reply.status == 200
+}
+
+pub fn both(a: str, b: str) -> bool needs { std.sys.Host } { page(a) && page(b) }
+
+test "nothing answers there" {
+    provide { std.sys.Host } { assert !both("https://127.0.0.1:1/", "https://127.0.0.1:1/") }
+}
+```
+
+```blood 0.0.28=pass after=tls
+// file: package.blood
+Package {
+    name: "news"
+    version: "0.1.0"
+    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }, Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+// file: news.blood
+namespace news
+
+fn page(url: str) -> bool needs { std.sys.Host, tls.Tls } {
+    let reply = try {
+        let request = http.ClientRequest { method: .Get, url: url.clone(), headers: http.ClientHeaders.new() }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { http.execute_with_redirects(request, http.RedirectConfig { max_redirects: 5 })? }
+    } catch { _ => return false }
+    reply.status == 200
+}
+
+pub fn both(a: str, b: str) -> bool needs { std.sys.Host, tls.Tls } { page(a) && page(b) }
+
+test "nothing answers there" {
+    provide { tls.Unaudited, std.sys.Host } { assert !both("https://127.0.0.1:1/", "https://127.0.0.1:1/") }
+}
+```
+
 **At `main` or in a test, choose one.** `tls.Unaudited` is Blood's own TLS, as before 0.0.27, and Blood says not to use it in
 production. `tls.Disabled` refuses every secure connection, which suits tests and programs that make none. The
 package `tls.awslc` uses AWS-LC, and needs permission to run native code.
@@ -930,6 +991,67 @@ pub fn make(path: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails
 
 test "a table is made" {
     provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } { fill()? }
+}
+```
+
+Bloodbump does this for you, once the package has the permission `.Random`. A `main` that opens the database itself gets
+`std.sys.Random.Live`:
+
+```blood 0.0.26=pass 0.0.28=manifest-refused before=sqlite approve=bsqlite:.Random,sql.sqlite:.Random
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    grants: [Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }]
+}
+// file: notes.blood
+namespace notes
+
+priv fn fill() needs { sql.Db } fails { sql.Error } { let _ = sql.exec("create table note (text text)", [])? }
+
+pub fn make(path: str) needs { std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, .{}) } { fill()? }
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    provide { sql.sqlite.Open("notes.db", .{}) } { fill()? }
+}
+
+test "a table is made" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } { fill()? }
+}
+```
+
+```blood 0.0.28=pass after=sqlite
+// file: package.blood
+Package {
+    name: "notes"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+    grants: [Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
+}
+// file: notes.blood
+namespace notes
+
+priv fn fill() needs { sql.Db } fails { sql.Error } { let _ = sql.exec("create table note (text text)", [])? }
+
+pub fn make(path: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, .{}) } { fill()? }
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    provide { std.sys.Random.Live, sql.sqlite.Open("notes.db", .{}) } { fill()? }
+}
+
+test "a table is made" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Fixed, sql.sqlite.Memory } { fill()? }
 }
 ```
 
