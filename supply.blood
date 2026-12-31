@@ -132,6 +132,50 @@ pub fn with_layer(text: str, number: u64, layer: str) -> Option<str> {
     .Some("${text[..to]}$gap$layer, ${text[to..]}")
 }
 
+/// `text` with `layer` given to line `number` of the test that starts at line `first`: first in the innermost `provide`
+/// whose block reaches that line, or around the whole test when none does. A `provide` lower in the test is no use there.
+pub fn with_test_layer(text: str, first: u64, number: u64, layer: str) -> Option<str> {
+    let code = only_code(text)
+    let start = start_of(text, first)
+    let end = end_of(code, start)
+    let (line_start, line_end) = (start_of(text, number), start_of(text, number + 1))
+    if line_start < start || line_start >= end { return .None }
+    let found: u64 = 0
+    let from = start
+    loop {
+        let open = std.text.find_from(code[..end].clone(), "provide {", from) catch { std.NotFound => break }
+        from = open + 1
+        let .Some(list_close) = matching(code, open + "provide ".len()) else { continue }
+        let body = list_close + 1
+        while body < end && code.byte(body) == ' ' { body += 1 }
+        if body >= end || code.byte(body) != '{' { continue }
+        let .Some(body_close) = matching(code, body) else { continue }
+        if body < line_end && body_close > line_start { found = line_at(text, open) }
+    }
+    if found > 0 { with_layer(text, found, layer) } else { wrapped(text, (start, end), layer) }
+}
+
+/// Where the brace that opens at `open` closes.
+priv fn matching(code: str, open: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for at in open..code.len() {
+        let c = code.byte(at)
+        if c == '{' { depth += 1 }
+        else if c == '}' {
+            depth -= 1
+            if depth == 0 { return .Some(at) }
+        }
+    }
+    .None
+}
+
+/// The line that holds offset `at`, counted from 1.
+priv fn line_at(text: str, at: u64) -> u64 {
+    let line: u64 = 1
+    for i in 0..std.num.min(at, text.len()) { if text.byte(i) == '\n' { line += 1 } }
+    line
+}
+
 /// Where line `number` starts.
 /// The test at `range` with its whole body in a `provide`. None for other code, and when a text spans lines, which more indent would change.
 priv fn wrapped(text: str, range: (u64, u64), layer: str) -> Option<str> {
@@ -196,7 +240,9 @@ priv fn supply_step(files: Vec<(str, str)>, left: Vec<Complaint>, s: Supply, cop
         if (kind == "main" && s.in_main.is_empty()) || done.any({ d => d.0 == f.file && d.1 == place }) { continue }
         done.push((f.file.clone(), place))
         let edited = if kind == "main" { with_layer(out[at].1, place, s.in_main) }
-            else if kind == "test" { with_layer(out[at].1, place, s.in_tests) }
+            // The compiler names the `provide` that lacks it, or else the call, which may sit outside every `provide`.
+            else if kind == "test" && f.code == "missing_provider" { with_layer(out[at].1, place, s.in_tests) }
+            else if kind == "test" { with_test_layer(out[at].1, line, f.line, s.in_tests) }
             else { with_need(out[at].1, line, s.service) }
         if edited is .Some(text) { out[at].1 = text.clone() }
     }

@@ -1112,6 +1112,63 @@ test "a session is signed" {
 }
 ```
 
+When a test signs before its first `provide`, a layer in that `provide` comes too late. Bloodbump puts the whole test
+in one instead:
+
+```blood 0.0.26=pass 0.0.28=service_wiring before=crypto-first
+// file: package.blood
+Package {
+    name: "session"
+    version: "0.1.0"
+    deps: [Dep { name: "jwt", source: .Blood }]
+}
+// file: session.blood
+namespace session
+
+/// `payload` signed with `secret`, or none when `secret` can't be a key.
+priv fn signed(secret: str, payload: str) -> Option<str> {
+    try {
+        let key = jwt.SigningKey.hs256(std.bytes.of_str(secret).view_of())?
+        .Some(jwt.sign_raw_payload(jwt.Header.new(.HS256), std.bytes.of_str(payload).view_of(), key)?)
+    } catch { _ => .None }
+}
+
+pub fn start(user: str) -> Option<str> { signed("a secret that is long enough for it", "{\"sub\":\"$user\"}") }
+
+test "a session is signed before the clock is read" {
+    let token = start("ann") ?? ""
+    provide { std.sys.Host } { assert token.split(".").len() == 3 && std.sys.Clock.now() > 0 }
+}
+```
+
+```blood 0.0.28=pass after=crypto-first
+// file: package.blood
+Package {
+    name: "session"
+    version: "0.1.0"
+    deps: [Dep { name: "crypto", source: .Blood }, Dep { name: "jwt", source: .Blood }]
+}
+// file: session.blood
+namespace session
+
+/// `payload` signed with `secret`, or none when `secret` can't be a key.
+priv fn signed(secret: str, payload: str) -> Option<str> needs { crypto.Crypto } {
+    try {
+        let key = jwt.SigningKey.hs256(std.bytes.of_str(secret).view_of())?
+        .Some(jwt.sign_raw_payload(jwt.Header.new(.HS256), std.bytes.of_str(payload).view_of(), key)?)
+    } catch { _ => .None }
+}
+
+pub fn start(user: str) -> Option<str> needs { crypto.Crypto } { signed("a secret that is long enough for it", "{\"sub\":\"$user\"}") }
+
+test "a session is signed before the clock is read" {
+    provide { crypto.Unaudited } {
+        let token = start("ann") ?? ""
+        provide { std.sys.Host } { assert token.split(".").len() == 3 && std.sys.Clock.now() > 0 }
+    }
+}
+```
+
 **At `main`, choose one.** Blood says not to use `crypto.Unaudited` in production. The package `crypto.awslc` uses AWS-LC, and
 needs permission to run native code.
 

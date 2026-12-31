@@ -80,3 +80,20 @@ test "a test without a provide gets one around its body, and the next test keeps
     let lines = edited_lines("a.blood", ("$first$next", "$after$next"), "service")
     assert lines == [Repair { file: "a.blood", line: 2, kind: "service", before: "", after: "provide { L } {" }]
 }
+
+test "a call that no provide holds gets one around the whole test, not the provide below it" {
+    let before = "test \"a\" {\n    let t = start()\n    provide { std.sys.Host } { assert t.ok() }\n}\n"
+    let after = "test \"a\" {\n    provide { L } {\n        let t = start()\n        provide { std.sys.Host } { assert t.ok() }\n    }\n}\n"
+    assert with_test_layer(before, 1, 2, "L") == .Some(after)
+}
+
+test "a call in a provide gets the layer there, also when another provide follows it" {
+    let text = "test \"a\" {\n    provide { std.sys.Host } {\n        let pool = open(Config { size: 2 })?\n        provide { Pooled(pool) } { go()? }\n    }\n}\n"
+    assert with_test_layer(text, 1, 3, "L") == .Some("test \"a\" {\n    provide { L, std.sys.Host } {\n        let pool = open(Config { size: 2 })?\n        provide { Pooled(pool) } { go()? }\n    }\n}\n")
+    // The innermost one that holds the line.
+    assert with_test_layer(text, 1, 4, "L") == .Some("test \"a\" {\n    provide { std.sys.Host } {\n        let pool = open(Config { size: 2 })?\n        provide { L, Pooled(pool) } { go()? }\n    }\n}\n")
+    // A block on the same line as its provide.
+    assert with_test_layer("test \"a\" {\n    provide { Http(Cfg {}) } { b() }\n}\n", 1, 2, "L") == .Some("test \"a\" {\n    provide { L, Http(Cfg {}) } { b() }\n}\n")
+    // Outside the test, nothing changes.
+    assert with_test_layer("test \"a\" {\n    b()\n}\nfn c() {\n    d()\n}\n", 1, 5, "L") is .None
+}
