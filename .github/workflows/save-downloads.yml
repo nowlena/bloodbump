@@ -1,0 +1,22 @@
+name: Save downloads
+# GitHub keeps only a running total for each file, so save the counts once a day on the branch `stats`.
+on:
+  schedule:
+    - cron: "41 23 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: save-downloads
+jobs:
+  save:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/save-downloads.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

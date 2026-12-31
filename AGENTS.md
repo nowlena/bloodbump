@@ -63,6 +63,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `scripts/smoke.sh` | Upgrades a small broken project from start to finish |
 | `scripts/deploy-site.sh` | Builds the website and puts it on bloodbump.com, with Wrangler. Deploy only when asked to. `--dry-run` uploads nothing |
 | `scripts/stay-current.sh` | Upgrades this repository with its own tool, runs every check and opens a pull request. `--rehearse COMMIT` replays an older move |
+| `scripts/save-downloads.sh` | Adds the day's download counts to `downloads.csv` on the branch `stats`, once a day on GitHub. `--dry-run` saves nothing |
 
 ## Commits
 
