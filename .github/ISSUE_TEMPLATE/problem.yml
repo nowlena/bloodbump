@@ -27,7 +27,7 @@ body:
       label: Versions and system
       description: From `bloodbump --version` and the result of the upgrade.
       placeholder: |
-        bloodbump 0.1.8, Linux x86-64
+        bloodbump 0.1.9, Linux x86-64
         from 0.0.24 to 0.0.26
         status needs_edits, code unbound_name
     validations:
