@@ -13,6 +13,8 @@ test "a check on a Mac has no network and can't change its packages" {
 
 test "the watcher passes an answer on, and stops what takes too long or too much" {
     provide { std.sys.Host } {
+        // Only a Mac uses it, and the shell of some Linux systems can't group what it starts.
+        if !std.sys.Fs.exists("/usr/bin/sandbox-exec")? { return }
         let lab = Lab { root: "/lab", toolchains: "/tools", mac: true }
         let answer = std.sys.Process.run_status(lab.watched(20, ["sh", "-c", "echo out; exit 7"]))?
         assert answer.status is .Code(7)
