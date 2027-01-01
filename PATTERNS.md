@@ -31,6 +31,7 @@ longer has a package it lists, `manifest-refused` when it can't read `package.bl
 | `Grant needs a field 'source'` | [Say where a granted package comes from](#say-where-a-granted-package-comes-from) |
 | `authority approval required`, or `own caps ceiling` | [Approve a permission that a package now needs](#approve-a-permission-that-a-package-now-needs) |
 | `missing_provider` or `service_wiring` for `tls.Tls` | [Say which TLS to use](#say-which-tls-to-use) |
+| `service_wiring` for `std.os.Libc` | [Take over a file descriptor](#take-over-a-file-descriptor) |
 | `missing_provider` for `std.sys.Random`, or `service_wiring` at `sql.sqlite.Open` | [Open a database with SQLite](#open-a-database-with-sqlite) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
@@ -1172,6 +1173,86 @@ test "a session is signed before the clock is read" {
 
 **At `main`, choose one.** Blood says not to use `crypto.Unaudited` in production. The package `crypto.awslc` uses AWS-LC, and
 needs permission to run native code.
+
+## Take over a file descriptor
+
+Since 0.0.29, `std.os.from_raw` needs the service `std.os.Libc`, and so does every function that calls it, up to `main`.
+
+```blood 0.0.28=pass 0.0.30=service_wiring before=descriptor
+// file: package.blood
+Package {
+    name: "handed"
+    version: "0.1.0"
+    caps: [.Fs]
+    ffi: Ffi {}
+}
+// file: handed.blood
+namespace handed
+
+pub fn adopt(raw: i32) -> std.os.Fd { std.os.from_raw(raw) }
+
+pub fn finish(raw: i32) -> i32 needs { std.sys.Fs } {
+    std.sys.Fs.close_quiet(adopt(raw))
+    raw
+}
+
+test "a descriptor is closed" {
+    provide { std.sys.Host } { assert finish(900) == 900 }
+}
+```
+
+**Best:** name it in `needs`, and provide it in tests. A `main` names it in `needs` too. Bloodbump does this for you in a
+package that has `ffi` in its `package.blood`.
+
+```blood 0.0.28=pass 0.0.30=pass after=descriptor
+// file: package.blood
+Package {
+    name: "handed"
+    version: "0.1.0"
+    caps: [.Fs]
+    ffi: Ffi {}
+}
+// file: handed.blood
+namespace handed
+
+pub fn adopt(raw: i32) -> std.os.Fd needs { std.os.Libc } { std.os.from_raw(raw) }
+
+pub fn finish(raw: i32) -> i32 needs { std.sys.Fs, std.os.Libc } {
+    std.sys.Fs.close_quiet(adopt(raw))
+    raw
+}
+
+test "a descriptor is closed" {
+    provide { std.os.Libc, std.sys.Host } { assert finish(900) == 900 }
+}
+```
+
+A package without `ffi` can name the service in `needs`, but can't provide it in a test or a `main`:
+
+```blood 0.0.28=pass 0.0.30=service_wiring
+// file: package.blood
+Package {
+    name: "handed"
+    version: "0.1.0"
+    caps: [.Fs]
+}
+// file: handed.blood
+namespace handed
+
+pub fn adopt(raw: i32) -> std.os.Fd { std.os.from_raw(raw) }
+
+pub fn finish(raw: i32) -> i32 needs { std.sys.Fs } {
+    std.sys.Fs.close_quiet(adopt(raw))
+    raw
+}
+
+test "a descriptor is closed" {
+    provide { std.sys.Host } { assert finish(900) == 900 }
+}
+```
+
+**First, decide whether the package should have it.** With `ffi: Ffi {}` in `package.blood`, its code can call C. Every
+`Dep` that leads to the package then needs `allow_ffi: true`. Bloodbump leaves this to a person.
 
 ## Open a database with SQLite
 

@@ -34,6 +34,7 @@ const WATCHER: str = r#"limit=$1; most=$2; shift 2
 set -m
 "$@" &
 job=$!
+set +m
 end=$(($(date +%s) + limit))
 stop() { kill -9 -- "-$job" 2> /dev/null; wait "$job" 2> /dev/null; exit "$1"; }
 while kill -0 "$job" 2> /dev/null; do

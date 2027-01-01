@@ -97,3 +97,25 @@ test "a call in a provide gets the layer there, also when another provide follow
     // Outside the test, nothing changes.
     assert with_test_layer("test \"a\" {\n    b()\n}\nfn c() {\n    d()\n}\n", 1, 5, "L") is .None
 }
+
+test "Libc is provided only in a package that may use C" {
+    let need = "this call needs `std.os.Libc`, which the enclosing definition does not hold"
+    let text = "fn a() {\n    get()\n}\n\npub fn main() -> () needs { std.sys.Fs } {\n    a()\n}\n\ntest \"a\" {\n    provide { std.sys.Host } { a() }\n}\n"
+    let left: Vec<Complaint> = [wired(2, need), wired(6, need), wired(10, need)]
+    let known = supplies().find({ s => s.service == LIBC })
+    let .Some(libc) = known else { assert false; return }
+    let layer = "priv layer Fake: std.sys.Net {\n    fn open() -> std.os.Fd { std.os.from_raw(3) }\n}\n"
+    assert supply_step([("a.blood", layer.clone()), ("package.blood", "Package { name: \"a\" }")], [wired(2, need)], libc, [])[0].1 == layer
+    assert supply_step([("a.blood", layer.clone()), ("package.blood", "Package { ffi: Ffi {} }")], [wired(2, need)], libc, [])[0].1.starts_with("priv layer Fake: std.sys.Net needs { std.os.Libc } {")
+    let edited = supply_step([("a.blood", text.clone()), ("package.blood", "Package { name: \"a\", ffi: Ffi {} }")], left, libc, [])[0].1.clone()
+    assert edited == "fn a() needs { std.os.Libc } {\n    get()\n}\n\npub fn main() -> () needs { std.sys.Fs, std.os.Libc } {\n    a()\n}\n\ntest \"a\" {\n    provide { std.os.Libc, std.sys.Host } { a() }\n}\n"
+    let asked = supply_step([("a.blood", text.clone()), ("package.blood", "Package { name: \"a\" } // ffi")], left, libc, [])[0].1.clone()
+    assert asked == text.replace("fn a() {", "fn a() needs { std.os.Libc } {")
+}
+
+test "the nearest package says whether C may be used" {
+    let files: Vec<(str, str)> = [("package.blood", "Package { ffi: Ffi {} }"), ("lib/package.blood", "Package { deps: [Dep { allow_ffi: true }] }")]
+    assert may_use_c(files, "main.blood")
+    assert !may_use_c(files, "lib/a.blood")
+    assert may_use_c(files, "library/a.blood")
+}

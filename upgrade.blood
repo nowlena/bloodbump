@@ -1059,6 +1059,9 @@ pub fn advice(f: Fault) -> str {
     if (code == "missing_provider" || code == "service_wiring") && message.contains("needs `tls.Tls`") {
         return "Since 0.0.27, code that makes secure connections needs `tls.Tls`. In a library or a helper, add it to `needs`, and list `tls` in `deps`. At `main` or in a test, provide one: `tls.Unaudited` is Blood's own TLS, as before, and not for production. `tls.Disabled` refuses every secure connection. Which one a program uses is a decision about security, so an agent should ask the person.${see(["Say which TLS to use"])}"
     }
+    if (code == "missing_provider" || code == "service_wiring") && message.contains("needs `std.os.Libc`") {
+        return "Since 0.0.29, `std.os.from_raw` needs the service `std.os.Libc`. In a library or a helper, add it to `needs`. A test provides it, and a `main` names it in `needs`. The package they are in must have `ffi: Ffi {}` in package.blood, and `allow_ffi: true` in each `Dep` that leads to it. That lets it run C code, so an agent should ask the person. Code that only needs a stand-in for a descriptor can use `std.os.Fd.virtual` instead.${see(["Take over a file descriptor"])}"
+    }
     if (code == "missing_provider" && message.contains("needs `std.sys.Random`")) || (code == "service_wiring" && message.contains("layer `sql.sqlite.")) {
         return "Since 0.0.27, the layers of `sql.sqlite` also need `std.sys.Random`. Add it to the `needs` of the function that opens the database, and of its callers. In a test, provide `std.sys.Random.Fixed`.${see(["Open a database with SQLite"])}"
     }

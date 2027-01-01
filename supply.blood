@@ -6,6 +6,9 @@ const SUPPLY_STEPS: u64 = 24
 /// How long that may take in one run. Each step checks the whole project.
 const SUPPLY_TIME: u64 = 4 * MINUTE
 
+/// A service that is its own layer. Only a package with `ffi` in its package.blood may provide it.
+const LIBC: str = "std.os.Libc"
+
 /// A service that Blood's libraries used to bring themselves, and that code using them must now have.
 struct Supply {
     service: str
@@ -23,6 +26,8 @@ priv fn supplies() -> Vec<Supply> {
         Supply { service: "tls.Tls", package: "tls", in_tests: "tls.Unaudited", in_main: "" },
         Supply { service: "std.sys.Random", package: "", in_tests: "std.sys.Random.Fixed", in_main: "std.sys.Random.Live" },
         Supply { service: "crypto.Crypto", package: "crypto", in_tests: "crypto.Unaudited", in_main: "" },
+        // C's own library, which `std.os.from_raw` asks for since 0.0.29. Only a package that may use C can give it.
+        Supply { service: LIBC, package: "", in_tests: LIBC, in_main: LIBC },
     ]
 }
 
@@ -225,6 +230,20 @@ priv fn start_of(text: str, number: u64) -> u64 {
     at
 }
 
+/// Whether the package that `file` is in has `ffi`, which is a permission that only a person may give.
+pub fn may_use_c(files: Vec<(str, str)>, file: str) -> bool {
+    let nearest = ""
+    let allowed = false
+    for (manifest, text) in files {
+        if base_name(manifest) != "package.blood" { continue }
+        let folder = manifest[..manifest.len() - "package.blood".len()].clone()
+        if !file.starts_with(folder) || folder.len() < nearest.len() { continue }
+        nearest = folder
+        allowed = names_whole(only_code(text), "ffi")
+    }
+    allowed
+}
+
 /// `files` with `s` handed one step further.
 priv fn supply_step(files: Vec<(str, str)>, left: Vec<Complaint>, s: Supply, copies: Vec<str>) -> Vec<(str, str)> {
     let out = files.clone()
@@ -238,8 +257,12 @@ priv fn supply_step(files: Vec<(str, str)>, left: Vec<Complaint>, s: Supply, cop
         let is_root = kind == "test" || kind == "main"
         let place = if is_root && f.code == "missing_provider" { f.line } else { line }
         if (kind == "main" && s.in_main.is_empty()) || done.any({ d => d.0 == f.file && d.1 == place }) { continue }
+        // Without `ffi`, a layer that needs C can't be provided there either, and that would refuse every test that uses it.
+        if (is_root || kind == "layer") && s.service == LIBC && !may_use_c(files, f.file) { continue }
         done.push((f.file.clone(), place))
-        let edited = if kind == "main" { with_layer(out[at].1, place, s.in_main) }
+        // A `main` is given by the system what it names in `needs`, and has it in all of its blocks.
+        let edited = if kind == "main" && s.service == LIBC { with_need(out[at].1, line, LIBC) }
+            else if kind == "main" { with_layer(out[at].1, place, s.in_main) }
             // The compiler names the `provide` that lacks it, or else the call, which may sit outside every `provide`.
             else if kind == "test" && f.code == "missing_provider" { with_layer(out[at].1, place, s.in_tests) }
             else if kind == "test" { with_test_layer(out[at].1, line, f.line, s.in_tests) }
@@ -342,7 +365,7 @@ priv fn changes_since(dir: str, first: Vec<(str, str)>, now: Vec<(str, str)>) ->
     all
 }
 
-/// Hands services that 0.0.27 asks for up through callers, and provides them in tests.
+/// Hands services that 0.0.27 and 0.0.29 ask for up through callers, and provides them in tests.
 ///
 /// It stops at a `main` where a person has to choose. When an edit makes Blood refuse something new about the service,
 /// every file is put back. What is done by `until` is kept, because each step is right by itself, and the next run goes on.
@@ -406,7 +429,7 @@ priv fn supply_one(dir: str, version: str, before: Vec<Complaint>, first: Vec<(s
         left = check(dir, version)?
     }
     // Everything else that comes up was hidden behind what is solved now.
-    let caused = left.any({ c => !asks_for(c.fault, s.service) && (c.fault.message.contains("`${s.service}`") || c.fault.message.contains("`${s.in_tests}`")) && !before.any({ b => b.fault == c.fault }) })
+    let caused = left.any({ c => !asks_for(c.fault, s.service) && (c.fault.message.contains("`${s.service}`") || c.fault.message.contains("`${s.in_tests}`") || c.fault.message.contains("does not declare capability `.Ffi`")) && !before.any({ b => b.fault == c.fault }) })
     let solved = before.any({ b => asks_for(b.fault, s.service) && !left.any({ c => c.fault == b.fault }) })
     if caused || !solved { .None } else { .Some(left) }
 }

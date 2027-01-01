@@ -192,7 +192,8 @@ covers what all of them changed.
    it adds the bound `std.Storable` there and in every caller that then needs it.
    Where a library now needs `tls.Tls`, `crypto.Crypto` or `std.sys.Random`, it adds that to `needs` there and
    in every caller, and provides it in tests: `tls.Unaudited` and `crypto.Unaudited`, which they used before,
-   and `std.sys.Random.Fixed`. A `main` gets `std.sys.Random.Live`, but which TLS and cryptography it uses is
+   and `std.sys.Random.Fixed`. It does the same for `std.os.Libc`, but provides that only in a package that already
+   has `ffi`, because that is a permission. A `main` gets `std.sys.Random.Live`, but which TLS and cryptography it uses is
    left to you, because that is a decision about security. Where it refuses a program
    because other packages use the same package, it adds a `package.blood` at the top that names the program,
    which gives it back what it had before. The compiler judges each edit, and one that it refuses is undone.
