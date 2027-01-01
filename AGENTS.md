@@ -36,6 +36,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `replaced.blood` | Types and methods that a release replaced with ones that do the same, compared by hand |
 | `walked.blood` | Paths and depth limits of the package `walk`, which changed type in 0.0.26 |
 | `sealed.blood` | Reads another package's private field through its function |
+| `visible.blood` | Takes `pub` off an `impl` and its functions, which 0.0.29 refuses, before the move |
 | `root.blood` | Names a refused program in a `package.blood` at the top, so its package can be a program again |
 | `newer.blood` | The notice that a newer Bloodbump is out |
 | `repair.blood` | Guesses `.clone()` edits for the compiler to accept or refuse |

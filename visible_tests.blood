@@ -1,0 +1,30 @@
+namespace bloodbump
+
+test "pub is taken out of an impl and its functions" {
+    assert without_pub("pub impl Area for Point {\n    /// pub fn\n    pub fn area(p: Point) -> i64 { p.x }\n}\n") == "impl Area for Point {\n    /// pub fn\n    fn area(p: Point) -> i64 { p.x }\n}\n"
+    assert without_pub("@derive(Eq) pub impl Point\npub fn f() {}") == "@derive(Eq) impl Point\npub fn f() {}"
+    assert without_pub("impl A for B { pub fn a() {} pub fn b() {} }\npub fn c() {}") == "impl A for B { fn a() {} fn b() {} }\npub fn c() {}"
+}
+
+test "pub is taken out of a layer's functions, and the layer keeps its own" {
+    let layer = "pub layer Counter.Fixed(n: i64): Counter needs { std.sys.Fs } {\n    pub fn next() -> i64 { n }\n}\n"
+    assert without_pub(layer) == "pub layer Counter.Fixed(n: i64): Counter needs { std.sys.Fs } {\n    fn next() -> i64 { n }\n}\n"
+}
+
+test "pub stays everywhere else" {
+    for text in [
+        "pub trait Area { fn area(p: Self) -> i64 }",
+        "pub service Counter { fn next() -> i64 }\npub struct P { pub x: i64 }",
+        "pub layer Both = { A, B }\npub fn f() {}",
+        "pub fn f() -> str { \"pub impl A { pub fn b\" }\n// pub impl A for B",
+        "priv impl A for B { fn a() {} }\npub struct C { pub fn_count: u64 }",
+    ] { assert without_pub(text) == text }
+}
+
+test "the compiler's refusals of a visibility are recognized" {
+    let fault = Fault { code: "syntax_error", message: "impl operation `area` cannot be marked `pub`; visibility is declared on the `trait`, so omit `pub` here", owner: "", file: "a.blood", line: 2 }
+    assert is_needless_pub(fault)
+    assert !is_needless_priv(fault)
+    assert is_needless_priv(Fault { code: "privacy_violation", message: "`priv impl` requires a `priv` trait, type argument, target type, or generic bound: omit `priv` to write a bare `impl`", ..fault.clone() })
+    assert !is_needless_pub(Fault { message: "expected `:`, found `{`", ..fault })
+}

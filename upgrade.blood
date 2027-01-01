@@ -324,6 +324,7 @@ priv fn move_project(dir: str, from: str, to: str, choices: Choices) -> Upgrade
         start.tested = try_tests(dir, from, mut start.strays)?
     }
     if crosses(from, to, PATTERNS_CHANGED) { keep_constants(dir, from, start.files, mut start.repairs)? }
+    if crosses(from, to, VISIBILITY_CHANGED) { drop_pub(dir, from, start.files, mut start.repairs)? }
     let copies = compare_copies(dir, copied_packages(dir)?, to)?
     if copies.folders.len() > 0 { return needs_packages(dir, from, to, copies, start)? }
     finish(dir, from, to, choices, start)?
@@ -861,8 +862,9 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
             let old_syntax = f.code == "old_syntax"
             let known = rename_in(c, rules)
             let rule = known.filter({ r => !lost.contains(r.to) })
-            let method: Option<Rename> = if is_needless_copy(f) { .Some(Rename { from: ".to_owned()", to: "" }) } else { renamed_method(f, rules, said) }
-            if !old_syntax && method.is_none() && rule.is_none() { continue }
+            let method: Option<Rename> = if is_needless_copy(f) { .Some(Rename { from: ".to_owned()", to: "" }) } else if is_needless_priv(f) { .Some(Rename { from: "priv ", to: "" }) } else { renamed_method(f, rules, said) }
+            let marked = is_needless_pub(f)
+            if !old_syntax && !marked && method.is_none() && rule.is_none() { continue }
             let at = edits.find_index({ e => e.file == f.file }) ?? edits.len()
             if at == edits.len() {
                 let text = std.sys.Fs.read_text(std.path.join(dir, f.file))?
@@ -873,6 +875,7 @@ priv fn rename(dir: str, version: str, start: Vec<Complaint>, copies: Vec<str>, 
                 edits[at].names.push(r.to.clone())
             }
             if old_syntax { edits[at].after = with_modern_line(edits[at].after, f.line) }
+            if marked { edits[at].after = without_pub(edits[at].after) }
             if method is .Some(m) { edits[at].after = m.apply_at(edits[at].before, edits[at].after, f.line, column_of(c.text, f)) }
         }
         if !edits.any({ e => e.before != e.after }) { return left }

@@ -34,6 +34,7 @@ longer has a package it lists, `manifest-refused` when it can't read `package.bl
 | `missing_provider` for `std.sys.Random`, or `service_wiring` at `sql.sqlite.Open` | [Open a database with SQLite](#open-a-database-with-sqlite) |
 | `official package '...' not found` | [A package that Blood deleted](#a-package-that-blood-deleted) |
 | `sealed_field_read` | [Read a private field](#read-a-private-field) |
+| "cannot be marked `pub`", or `privacy_violation` at `priv impl` | [Leave out who can use an `impl`](#leave-out-who-can-use-an-impl) |
 | `service_wiring` at `main` | [A library that is also a program](#a-library-that-is-also-a-program) |
 | `service_wiring` at an exported function | [Call an exported function](#call-an-exported-function) |
 | Nothing: a test fails | [Shortcuts while typing](#shortcuts-while-typing), [Hashes from `wyhash`](#hashes-from-wyhash), [TOML layers](#toml-layers-with-arrays), [Sizes of text and icon runs](#sizes-of-text-and-icon-runs) |
@@ -1578,6 +1579,64 @@ pub fn count(all: Vec<str>) -> u64 { all.len() }
 
 If your code used the package, search the `to-*.blood` files in Blood's `share/migrations` folder for its name.
 They say what replaces each part. `otel` and `otel.http` replace `log.otlp`. Nothing replaces `ui.inbox`.
+
+## Leave out who can use an `impl`
+
+Since 0.0.29, Blood refuses `pub` on an `impl`, and on a function in an `impl` or a `layer`. It also refuses `priv impl`
+when everything that the `impl` names is public. `blood rewrite` can't read a file with `pub impl`, and then it applies
+none of its renames anywhere in the project.
+
+```blood 0.0.28=pass 0.0.30=syntax_error before=visible
+namespace shapes
+
+pub struct Point { x: i64, y: i64 }
+
+pub struct Side { n: i64 }
+
+pub trait Area { fn area(shape: Self) -> i64 }
+
+pub impl Area for Point {
+    pub fn area(shape: Point) -> i64 { shape.x * shape.y }
+}
+
+priv impl Area for Side {
+    fn area(shape: Side) -> i64 { shape.n }
+}
+
+test "areas" {
+    assert Point { x: 2, y: 3 }.area() == 6
+    assert Side { n: 5 }.area() == 5
+}
+```
+
+**Best:** leave the word out. The trait or the service says who can call the functions. This passes on the older version
+too, so take `pub` out before you run `blood rewrite`. Bloodbump does this for you.
+
+```blood 0.0.28=pass 0.0.30=pass after=visible
+namespace shapes
+
+pub struct Point { x: i64, y: i64 }
+
+pub struct Side { n: i64 }
+
+pub trait Area { fn area(shape: Self) -> i64 }
+
+impl Area for Point {
+    fn area(shape: Point) -> i64 { shape.x * shape.y }
+}
+
+impl Area for Side {
+    fn area(shape: Side) -> i64 { shape.n }
+}
+
+test "areas" {
+    assert Point { x: 2, y: 3 }.area() == 6
+    assert Side { n: 5 }.area() == 5
+}
+```
+
+`priv impl` stays right when the `impl` names something private. To keep an `impl` for a public type to yourself, write
+it for a `priv` struct that holds the value.
 
 ## A library that is also a program
 

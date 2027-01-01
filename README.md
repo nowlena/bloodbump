@@ -174,6 +174,7 @@ covers what all of them changed.
 4. Runs `blood test` on the old version, so that a test that fails later can be blamed on the right thing. Then
    it writes out constants in patterns, as in `Load { LIMIT: LIMIT }`. Since 0.0.26 the short form still compiles
    but matches everything. Both forms mean the same on the old version, where the edit is checked.
+   It also takes `pub` off every `impl`, and off the functions in an `impl` or a `layer`, which 0.0.29 refuses.
 5. Stops with `needs_packages` if the project keeps Git-ignored copies of Blood's packages. It says which new
    packages they need, and never runs the project's script.
 6. Runs `blood pkg update` and `blood rewrite` for the new version. This also updates the packages in

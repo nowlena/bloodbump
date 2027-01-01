@@ -1,0 +1,96 @@
+namespace bloodbump
+
+/// The release that refuses `pub` on an `impl`, and on the functions in an `impl` or a `layer`.
+const VISIBILITY_CHANGED: str = "0.0.29"
+
+/// `text` without the word `pub` before an `impl`, and before the functions in an `impl` or a `layer`.
+///
+/// It never did anything there: the trait or the service says who can call them.
+pub fn without_pub(text: str) -> str {
+    let code = only_code(text)
+    let out = ""
+    let kept: u64 = 0
+    let at: u64 = 0
+    // How many brackets of each kind are open, and whether the outermost block is an `impl` or a `layer`.
+    let (blocks, others): (u64, u64) = (0, 0)
+    let inside = false
+    let header = false
+    while at < code.len() {
+        let c = code.byte(at)
+        if is_word(c) {
+            let end = word_end(code, at)
+            let word = code[at..end].clone()
+            let next = after_space(code, end)
+            let follows = code[next..word_end(code, next)].clone()
+            let is_item = blocks == 0 && others == 0
+            if word == "pub" && next > end && ((is_item && follows == "impl") || (inside && blocks == 1 && others == 0 && follows == "fn")) {
+                out.push(text[kept..at].clone())
+                kept = next
+            }
+            if is_item && (word == "impl" || word == "layer") { header = true }
+            else if is_item && !header { inside = false }
+            at = end
+            continue
+        }
+        if c == '(' || c == '[' { others += 1 }
+        if (c == ')' || c == ']') && others > 0 { others -= 1 }
+        if c == '{' {
+            if blocks == 0 && others == 0 && header && !is_list_before(code, at) { inside = true; header = false }
+            // A group such as `layer Both = { A, B }` holds names, not functions.
+            if blocks == 0 && others == 0 && follows_equals(code, at) { inside = false; header = false }
+            blocks += 1
+        }
+        if c == '}' && blocks > 0 {
+            blocks -= 1
+            if blocks == 0 && !header { inside = false }
+        }
+        at += 1
+    }
+    out.push(text[kept..].clone())
+    out
+}
+
+/// Where the word at `at` ends.
+priv fn word_end(code: str, at: u64) -> u64 {
+    let end = at
+    while end < code.len() && is_word(code.byte(end)) { end += 1 }
+    end
+}
+
+/// The first place from `at` on that is not a space or a new line.
+priv fn after_space(code: str, at: u64) -> u64 {
+    let next = at
+    while next < code.len() && (code.byte(next) == ' ' || code.byte(next) == '\n' || code.byte(next) == '\t') { next += 1 }
+    next
+}
+
+/// Whether the `{` at `at` starts a list of services or errors, as in `needs { tls.Tls }`.
+priv fn is_list_before(code: str, at: u64) -> bool {
+    let before = code[..at].trim_end()
+    before.ends_with(" needs") || before.ends_with(" fails")
+}
+
+priv fn follows_equals(code: str, at: u64) -> bool { code[..at].trim_end().ends_with("=") }
+
+/// Whether the compiler refuses `pub` at an `impl`, or at a function in an `impl` or a `layer`.
+pub fn is_needless_pub(f: Fault) -> bool { f.code == "syntax_error" && f.message.contains("cannot be marked `pub`") }
+
+/// Whether the compiler refuses `priv impl` because everything that it names is public.
+pub fn is_needless_priv(f: Fault) -> bool { f.code == "privacy_violation" && f.message.starts_with("`priv impl` requires a `priv`") }
+
+/// Takes `pub` out where 0.0.29 refuses it, while the project is still on `from`.
+///
+/// `blood rewrite` can't read a file that has it, and then it applies none of its renames. The edit is kept only if
+/// the project still compiles on `from`.
+priv fn drop_pub(dir: str, from: str, files: Vec<(str, str)>, mut repairs: Vec<Repair>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    for (file, _) in files {
+        let path = std.path.join(dir, file)
+        let text = std.sys.Fs.read_text(path)?
+        let after = without_pub(text)
+        if after == text || !compiles_with(dir, from, path, (text.clone(), after.clone()))? { continue }
+        let edited = changed_lines(file, (text, after), "syntax")
+        std.sys.Stdio.eprintln("took `pub` out of ${counted(edited.len(), "line")} in $file")
+        repairs.append_move(edited)
+    }
+}
