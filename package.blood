@@ -1,7 +1,7 @@
 /// `bloodbump`: moves Blood projects to a new Blood version, and finds what each version breaks.
 Package {
     name: "bloodbump"
-    version: "0.1.11"
+    version: "0.1.12"
     entry: "bloodbump.main"
     toolchain: "0.0.30"
     caps: [.Clock, .Env, .Fs, .Process, .Random, .Stdio]
