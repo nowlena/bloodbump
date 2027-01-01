@@ -7,6 +7,8 @@ pub struct Lab {
     /// Folder holding `vX.Y.Z` toolchains, mounted read-only.
     pub toolchains: str
     pub bwrap: str = "bwrap"
+    /// Whether this is a Mac, which has a sandbox of its own.
+    pub mac: bool = false
     pub memory_mb: u64 = 3500
     pub jobs: u64 = 3
 }
@@ -24,14 +26,15 @@ const TIMED_OUT: u8 = 124
 const KILLED: u8 = 137
 const TERMINATED: u8 = 143
 
-priv fn Lab.source(lab: Lab, p: Project, version: str) -> str { "${lab.root}/work/${p.slug()}/$version/src" }
+pub fn Lab.source(lab: Lab, p: Project, version: str) -> str { "${lab.root}/work/${p.slug()}/$version/src" }
 pub fn Lab.cache(lab: Lab, p: Project, version: str) -> str { "${lab.root}/work/${p.slug()}/$version/cache" }
-priv fn Lab.packages(lab: Lab, version: str) -> str { "${lab.root}/packages/$version" }
+pub fn Lab.packages(lab: Lab, version: str) -> str { "${lab.root}/packages/$version" }
 
 /// Runs `blood` on one project in a sandbox: no home folder, no credentials, a read-only toolchain,
 /// limited memory, and no network when `Offline`. Each run has its own compiler cache, because
 /// every project sits at the same path inside the sandbox and would otherwise share state.
 pub fn Lab.sandboxed(lab: Lab, p: Project, version: str, network: Network, seconds: u64, verb: Vec<str>) -> std.sys.Command {
+    if lab.mac { return lab.seatbelted(p, version, network, seconds, verb) }
     let cmd = std.sys.command("timeout")
     cmd.args = [
         "$seconds", "systemd-run", "--user", "--scope", "-q",
@@ -63,13 +66,16 @@ pub fn Lab.sandboxed(lab: Lab, p: Project, version: str, network: Network, secon
 }
 
 /// Downloads one commit without history, hooks or the caller's Git settings.
-priv fn Lab.download(lab: Lab, p: Project, version: str) -> std.sys.Command {
-    let cmd = std.sys.command("timeout")
+pub fn Lab.download(lab: Lab, p: Project, version: str) -> std.sys.Command {
     let script = "set -e; git init -q --object-format=\"$$4\" \"$$1\"; cd \"$$1\"; git fetch -q --depth 1 \"$$2\" \"$$3\"; git checkout -q FETCH_HEAD; rm -rf .git .blood"
-    cmd.args = [
-        "$FETCH_SECONDS", "env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+    let words: Vec<str> = [
+        "env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
         "sh", "-c", script, "download", lab.source(p, version), "https://github.com/${p.repo}", p.commit.clone(), p.object_format(),
     ]
+    if lab.mac { return lab.watched(FETCH_SECONDS, words) }
+    let cmd = std.sys.command("timeout")
+    cmd.args = ["$FETCH_SECONDS"]
+    cmd.args.append_move(words)
     cmd
 }
 

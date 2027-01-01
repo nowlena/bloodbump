@@ -51,7 +51,7 @@ pub struct Compare {
     root: str,
     @cli.Command(help: "Absolute path of the folder holding vX.Y.Z toolchains")
     toolchains: str,
-    @cli.Command(help: "Path to bubblewrap", default: "bwrap")
+    @cli.Command(help: "Path to bubblewrap, used on Linux", default: "bwrap")
     bwrap: str,
     @cli.Command(help: "History database", default: "bloodbump.db")
     db: str,
@@ -116,7 +116,10 @@ priv fn reason(before: Outcome, after: Outcome) -> str {
 priv fn compare(opts: Compare) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
     try {
         let projects = Project.parse_list(std.sys.Fs.read_text(opts.projects)?)?
-        let lab = Lab { root: opts.root.clone(), toolchains: opts.toolchains.clone(), bwrap: opts.bwrap.clone(), jobs: opts.jobs }
+        // A Mac's sandbox compares real paths, and its `/tmp` is a link.
+        std.sys.Fs.make_dir_all(opts.root)?
+        let (root, toolchains) = (std.sys.Fs.resolve(opts.root)?, std.sys.Fs.resolve(opts.toolchains)?)
+        let lab = Lab { root, toolchains, bwrap: opts.bwrap.clone(), jobs: opts.jobs, mac: std.sys.Fs.exists("/usr/bin/sandbox-exec")? }
         provide { sql.sqlite.Open(opts.db, .{}) } {
             let _ = sql.migrate(migrations())?
             judge_missing(lab, projects, opts.old)?

@@ -1,0 +1,23 @@
+namespace bloodbump
+
+test "a check on a Mac has no network and can't change its packages" {
+    let lab = Lab { root: "/lab", toolchains: "/tools", mac: true }
+    let p = Project { repo: "a/b", commit: "0123456789abcdef0123456789abcdef01234567", folder: "app" }
+    let check = lab.sandboxed(p, "0.0.30", .Offline, 10, ["check"])
+    assert check.cwd == "/lab/work/a__b/0.0.30/src/app"
+    assert check.args.contains("-i")
+    assert check.args.contains(SEATBELT)
+    assert !std.text.join(check.args, " ").contains("network-outbound")
+    assert std.text.join(lab.sandboxed(p, "0.0.30", .Online, 10, ["pkg"]).args, " ").contains("network-outbound")
+}
+
+test "the watcher passes an answer on, and stops what takes too long or too much" {
+    provide { std.sys.Host } {
+        let lab = Lab { root: "/lab", toolchains: "/tools", mac: true }
+        let answer = std.sys.Process.run_status(lab.watched(20, ["sh", "-c", "echo out; exit 7"]))?
+        assert answer.status is .Code(7)
+        assert answer.stdout.trim() == "out"
+        assert std.sys.Process.run_status(lab.watched(1, ["sh", "-c", "sleep 30"]))?.status is .Code(124)
+        assert std.sys.Process.run_status(Lab { memory_mb: 0, ..lab }.watched(20, ["sh", "-c", "sleep 30"]))?.status is .Code(137)
+    }
+}

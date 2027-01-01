@@ -1,0 +1,73 @@
+namespace bloodbump
+
+/// What a check may do on a Mac. `sandbox-exec` refuses everything else.
+///
+/// Blood keeps its locks in a folder of its own under `/tmp`, wherever the rest is put.
+const SEATBELT: str = r#"(version 1)
+(deny default)
+(import "system.sb")
+(allow process-fork sysctl-read file-read-metadata)
+(allow process-exec (subpath "/usr") (subpath "/bin") (subpath "/Library/Developer/CommandLineTools") (subpath (param "TOOLS")))
+(deny process-exec (literal "/usr/bin/osascript"))
+(deny appleevent-send)
+(allow file-read* (literal "/") (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library/Developer/CommandLineTools"))
+(allow file-read* (subpath "/private/etc/ssl") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf"))
+(allow file-read* (subpath (param "TOOLS")) (subpath (param "PACKAGES")))
+(allow file-read* file-write* (subpath (param "SOURCE")) (subpath (param "CACHE")))
+(allow file-read* file-write* (regex #"^/private/tmp/blood-locks-[0-9]+(/|$)"))
+(allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
+"#
+
+/// What downloading packages may do besides.
+const SEATBELT_ONLINE: str = r#"(allow file-write* (subpath (param "PACKAGES")))
+(allow system-socket)
+(allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))
+(deny network-outbound (remote ip "localhost:*"))
+(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.SecurityServer") (global-name "com.apple.dnssd.service"))
+"#
+
+/// Runs a command and stops it, with everything it started, when it takes too long or too much memory.
+///
+/// A Mac has neither `timeout` nor a limit on the memory of a group of processes. The answers are those
+/// that `timeout` and a killed scope give on Linux.
+const WATCHER: str = r#"limit=$1; most=$2; shift 2
+set -m
+"$@" &
+job=$!
+end=$(($(date +%s) + limit))
+stop() { kill -9 -- "-$job" 2> /dev/null; wait "$job" 2> /dev/null; exit "$1"; }
+while kill -0 "$job" 2> /dev/null; do
+    kill -0 "$PPID" 2> /dev/null || stop 143
+    [ "$(date +%s)" -lt "$end" ] || stop 124
+    used=$(ps -axo pgid=,rss= | awk -v g="$job" '$1 == g { n += $2 } END { print int(n / 1024) }')
+    [ "$used" -le "$most" ] || stop 137
+    sleep 0.3
+done
+wait "$job"
+"#
+
+/// `words` run under the watcher.
+pub fn Lab.watched(lab: Lab, seconds: u64, words: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", WATCHER, "watch", "$seconds", "${lab.memory_mb}"]
+    for w in words { cmd.args.push(w.clone()) }
+    cmd
+}
+
+/// Runs `blood` on one project on a Mac, as closed off as `Lab.sandboxed` does on Linux.
+///
+/// The home folder that `blood` sees is the project's own cache, which is deleted after the check.
+pub fn Lab.seatbelted(lab: Lab, p: Project, version: str, network: Network, seconds: u64, verb: Vec<str>) -> std.sys.Command {
+    let (tools, cache, packages) = ("${lab.toolchains}/v$version", lab.cache(p, version), lab.packages(version))
+    let rules = match network { .Online => "$SEATBELT$SEATBELT_ONLINE", .Offline => SEATBELT }
+    let words: Vec<str> = [
+        "env", "-i", "HOME=$cache", "TMPDIR=$cache", "PATH=$tools:/usr/bin:/bin", "XDG_CACHE_HOME=$cache",
+        "BLOOD_PKG_CACHE=$packages", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0", "BLOOD_JOBS=2",
+        "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "/usr/bin/sandbox-exec", "-p", rules,
+        "-D", "TOOLS=$tools", "-D", "PACKAGES=$packages", "-D", "SOURCE=${lab.source(p, version)}", "-D", "CACHE=$cache", "blood",
+    ]
+    for word in verb { words.push(word.clone()) }
+    let cmd = lab.watched(seconds, words)
+    cmd.cwd = if p.folder == "." { lab.source(p, version) } else { "${lab.source(p, version)}/${p.folder}" }
+    cmd
+}

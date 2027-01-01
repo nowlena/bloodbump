@@ -237,8 +237,8 @@ blood build bloodbump.main -o ./bloodbump
 ## Finding what a release breaks
 
 `bloodbump compare` checks a list of public projects on two Blood versions and groups the causes. Each
-check runs in a sandbox with no home folder, credentials or network. It needs Linux with systemd and
-[bubblewrap](https://github.com/containers/bubblewrap). It only runs `blood check`, never a project's code.
+check runs in a sandbox with no home folder, credentials or network. On Linux it needs systemd and
+[bubblewrap](https://github.com/containers/bubblewrap), and on a Mac nothing more. It only runs `blood check`, never a project's code.
 
 ```sh
 bloodbump compare --old 0.0.24 --new 0.0.25 --projects list.txt --toolchains "$HOME/.blood/toolchains"

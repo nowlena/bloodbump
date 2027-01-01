@@ -48,6 +48,7 @@ The website is a package of its own. After editing `site/`, run this and look at
 | `pins.blood` | Finds the version a project uses, where it is named, and copies of Blood's packages |
 | `fault.blood` | Reads the compiler's diagnostics |
 | `lab.blood`, `project.blood` | `compare`: sandboxed checks of many projects |
+| `seatbelt.blood` | The sandbox of `compare` on a Mac, and its limits on time and memory |
 | `verdict.blood`, `history.blood` | `compare`: judging and saving outcomes |
 | `*_tests.blood` | Tests, beside the file they cover |
 | `PATTERNS.md` | The best fix for each kind of problem. Also served as `/patterns.md` |
