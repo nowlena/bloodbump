@@ -66,7 +66,7 @@ pub fn release_page(files: Files, r: Release) -> web.Document {
                         v.span { v => v.class("bad"); v.text("${c.projects}") }
                         v.text(" projects. ")
                         v.span { v => v.class(fixed_kind(c.fixed)); v.text(if c.fixed == 0 { "None" } else { "${c.fixed}" }) }
-                        v.text(" were fixed by Bloodbump.")
+                        v.text(if c.fixed == 1 { " was fixed by Bloodbump." } else { " were fixed by Bloodbump." })
                     }
                 }
                 v.div { v => for e in c.examples { change(e, mut v) } }

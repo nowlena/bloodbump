@@ -48,12 +48,61 @@ pub fn Release.fixed(r: Release) -> u64 {
 }
 
 /// Every release that was checked, newest first. Add a new one at the front.
-pub fn releases() -> Vec<Release> { [blood_0_0_28(), blood_0_0_26(), blood_0_0_25(), blood_0_0_24()] }
+pub fn releases() -> Vec<Release> { [blood_0_0_30(), blood_0_0_28(), blood_0_0_26(), blood_0_0_25(), blood_0_0_24()] }
 
 /// The newest release that broke something, which has the most to show.
 pub fn newest_break(all: [Release]) -> Release {
     for r in all { if r.broke > 0 { return r.clone() } }
     all[0].clone()
+}
+
+/// The figures in `reports/0.0.30.md`. Change both together.
+pub fn blood_0_0_30() -> Release {
+    Release {
+        version: "0.0.30", compared_with: "0.0.28", checked_on: "2027-01-01",
+        sample: "The projects are those of the 0.0.28 report that are still public, so the two can be compared. There are thousands more by now.",
+        still_work: 245, broke: 60, already_broken: 124, not_judged: 17, fixed_by_rewrite: 5,
+        causes: [
+            Cause {
+                name: "File descriptors from outside", projects: 26, fixed: 9,
+                why: "std.os.from_raw now needs the service std.os.Libc. Bloodbump passes it up through the functions that need it. It provides it in tests and in main only if the package already has ffi, which lets it call C. Where it doesn't, that choice is yours.",
+                fix: "Pass std.os.Libc up",
+                examples: [
+                    Example { title: "A function that takes over a descriptor", before: "pub fn adopt(raw: i32) -> std.os.Fd { std.os.from_raw(raw) }", after: "pub fn adopt(raw: i32) -> std.os.Fd needs { std.os.Libc } { std.os.from_raw(raw) }" },
+                ],
+            },
+            Cause {
+                name: "Names that moved or are gone", projects: 14, fixed: 6,
+                why: "About a hundred functions have new names, in yaml, metrics, decimal, msgpack, arrow, audio and others. Blood's own rewrite handles those. Functions that were removed, or that take other arguments now, are left to you.",
+                fix: "Use the new name",
+                examples: [
+                    Example { title: "Reading YAML", before: "yaml.parse(text)", after: "yaml.Doc.parse(text)" },
+                ],
+            },
+            Cause {
+                name: "A permission that a package now needs", projects: 7, fixed: 1,
+                why: "In five of these, crypto.awslc now needs the permission .Random. Bloodbump stops and lists the lines, and writes them once you approve it. Four of the five then showed another problem. The other two have to let a package run native code, which Bloodbump never approves.",
+                fix: "Run it again with --approve",
+                examples: [
+                    Example { title: "package.blood", before: "Dep { name: \"crypto.awslc\", source: .Blood, allow_ffi: true }", after: "Dep { name: \"crypto.awslc\", source: .Blood, allow_ffi: true, caps: [.Random] }" },
+                ],
+            },
+            Cause {
+                name: "pub on an impl or a layer", projects: 6, fixed: 3,
+                why: "Blood now refuses pub on an impl, and on a function in an impl or a layer. It never did anything there. Blood's own rewrite can't read such a file, and then renames nothing in the whole project. Bloodbump takes the word out first.",
+                fix: "Leave out pub",
+                examples: [
+                    Example { title: "An impl", before: "pub impl Area for Point {\n    pub fn area(shape: Point) -> i64 { shape.x * shape.y }\n}", after: "impl Area for Point {\n    fn area(shape: Point) -> i64 { shape.x * shape.y }\n}" },
+                ],
+            },
+            Cause {
+                name: "Everything else", projects: 7, fixed: 0,
+                why: "Each of these has a cause of its own, such as a function that now takes a std.os.Fd instead of a number.",
+                fix: "Follow the compiler's message",
+                examples: [],
+            },
+        ],
+    }
 }
 
 /// The figures in `reports/0.0.28.md`. Change both together.

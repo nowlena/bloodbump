@@ -8,6 +8,7 @@ test "the causes account for every project that broke" {
     }
     assert blood_0_0_24().total() == 120 && blood_0_0_24().fixed() == 12
     assert blood_0_0_25().total() == 219
+    assert blood_0_0_30().total() == 446 && blood_0_0_30().fixed() == 19
     assert blood_0_0_28().total() == 449 && blood_0_0_28().fixed() == 38
     assert blood_0_0_26().total() == 265 && blood_0_0_26().fixed() == 41
 }
@@ -68,7 +69,7 @@ test "search engines list every page but the missing one" {
 test "a release that broke nothing says so, and the home page shows one that did" {
     let files = Files { css: "/s.css", origin: "https://bloodbump.com" }
     assert release_page(files, blood_0_0_25()).render().contains("broke nothing we could find")
-    assert newest_break(releases()).version == "0.0.28"
+    assert newest_break(releases()).version == "0.0.30"
 }
 
 test "the list of releases links to each one" {
